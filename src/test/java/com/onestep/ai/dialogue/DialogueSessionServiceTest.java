@@ -1,6 +1,7 @@
 package com.onestep.ai.dialogue;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -18,7 +19,10 @@ import com.onestep.ai.safety.SafetyGuardService;
 import com.onestep.ai.safety.StabilizingMessageCatalog;
 import com.onestep.ai.topic.ChildProfileContext;
 import com.onestep.ai.topic.TopicRecommendationEngine;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -112,6 +116,8 @@ class DialogueSessionServiceTest {
     void blocksRiskFreeTextImmediatelyAndFallsBackOnInvalidLlmJson() {
         ChatModel brokenLlm = mock(ChatModel.class);
         when(brokenLlm.chat(anyString())).thenReturn("NOT_JSON_RESPONSE");
+        when(brokenLlm.chat(any(ChatMessage[].class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("NOT_JSON_RESPONSE")).build());
 
         SessionDraftCache cache = new SessionDraftCache();
         DialogueSessionService liveLikeService = createService(false, "dummy-key", brokenLlm, cache);

@@ -11,7 +11,7 @@ ai:
   gms:
     api-key: ${GMS_API_KEY:}
     base-url: ${GMS_OPENAI_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
-    chat-model: ${AI_CHAT_MODEL:gpt-6.1-sol}
+    chat-model: ${AI_CHAT_MODEL:gpt-4.1}
     fast-model: ${AI_FAST_MODEL:gpt-6-luna}
     eval-model: ${AI_EVAL_MODEL:gpt-6.1-sol}
     report-model: ${AI_REPORT_MODEL:gpt-6-astra}

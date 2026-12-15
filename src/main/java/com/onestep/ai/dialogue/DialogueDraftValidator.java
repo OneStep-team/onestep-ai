@@ -49,14 +49,21 @@ public class DialogueDraftValidator {
             String cleaned = outputGuardrail.stripMarkdownFence(rawJson);
             JsonNode root = jsonMapper.readTree(cleaned);
             JsonNode turnsNode = root.path("turns");
-            if (!turnsNode.isArray() || turnsNode.size() != 4) {
-                log.warn("[DialogueValidator] turns 배열 크기가 4가 아닙니다. size={}", turnsNode.size());
+            if (!turnsNode.isArray()) {
                 return Optional.empty();
             }
 
             PlaceCode placeCode = parseEnum(root.path("placeCode").asString(null), PlaceCode.class, expectedPlace);
             EmotionType emotion = parseEnum(root.path("topicEmotion").asString(null), EmotionType.class, expectedEmotion);
             int maxLineLen = maxLineLengthForLevel(commLevel);
+
+            if (turnsNode.size() == 3) {
+                return parseCompactDraft(root, turnsNode, placeCode, emotion, maxLineLen);
+            }
+            if (turnsNode.size() != 4) {
+                log.warn("[DialogueValidator] turns 배열 크기가 3 또는 4가 아닙니다. size={}", turnsNode.size());
+                return Optional.empty();
+            }
 
             List<DialogueTurn> turns = new ArrayList<>(4);
             for (int i = 0; i < 4; i++) {
@@ -106,6 +113,81 @@ public class DialogueDraftValidator {
             log.warn("[DialogueValidator] JSON 역직렬화/검증 실패: {}", ex.getMessage());
             return Optional.empty();
         }
+    }
+
+    private Optional<SessionDialogueDraft> parseCompactDraft(
+            JsonNode root,
+            JsonNode turnsNode,
+            PlaceCode placeCode,
+            EmotionType emotion,
+            int maxLineLen
+    ) {
+        String closingLine = root.path("closingLine").asString("").trim();
+        if (closingLine.isEmpty() || closingLine.length() > maxLineLen) {
+            log.warn("[DialogueValidator] compact closingLine 길이 위반(len={}, max={})",
+                    closingLine.length(), maxLineLen);
+            return Optional.empty();
+        }
+
+        List<DialogueTurn> turns = new ArrayList<>(4);
+        for (int i = 0; i < 3; i++) {
+            JsonNode t = turnsNode.get(i);
+            int turnNo = i + 1;
+            TurnRole role = TurnRole.values()[i];
+
+            String line = t.path("line").asString("").trim();
+            if (line.isEmpty()) {
+                line = t.path("npcLine").asString("").trim();
+            }
+            String hint = t.path("hint").asString("").trim();
+            if (line.isEmpty() || line.length() > maxLineLen || hint.isEmpty()) {
+                log.warn("[DialogueValidator] compact turn {} line/hint 위반(len={})", turnNo, line.length());
+                return Optional.empty();
+            }
+
+            JsonNode ok = t.path("ok");
+            JsonNode no = t.path("no");
+            String okText = ok.path("t").asString("").trim();
+            String okReaction = ok.path("r").asString("").trim();
+            String okEmoji = ok.path("e").asString("").trim();
+            String noText = no.path("t").asString("").trim();
+            String noReaction = no.path("r").asString("").trim();
+            String noEmoji = no.path("e").asString("").trim();
+
+            if (okText.isEmpty() || okReaction.isEmpty() || noText.isEmpty() || noReaction.isEmpty()) {
+                log.warn("[DialogueValidator] compact turn {} 선택지 필수 필드 누락", turnNo);
+                return Optional.empty();
+            }
+            if (okEmoji.isEmpty()) {
+                okEmoji = "😊";
+            }
+            if (noEmoji.isEmpty()) {
+                noEmoji = "💬";
+            }
+
+            List<DialogueChoice> choices = List.of(
+                    new DialogueChoice(1, okText, okEmoji, true, false, ChoiceType.COOPERATIVE, null, okReaction),
+                    new DialogueChoice(2, noText, noEmoji, false, false, ChoiceType.DISTRACTOR, null, noReaction),
+                    new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null, hint)
+            );
+            turns.add(new DialogueTurn(turnNo, role, line, hint, choices));
+        }
+
+        List<DialogueChoice> closingChoices = List.of(
+                new DialogueChoice(
+                        1, "영상편지 보내기", "📹", null, false,
+                        ChoiceType.COOPERATIVE, ClosingChoice.VIDEO_LETTER,
+                        "좋아! 화면에서 같이 표정으로 인사해 보자!"
+                ),
+                new DialogueChoice(
+                        2, "종료", "👋", null, false,
+                        ChoiceType.POLITE_REFUSAL, ClosingChoice.QUIT,
+                        "오늘 함께 이야기해서 정말 즐거웠어! 또 놀러 와!"
+                )
+        );
+        turns.add(new DialogueTurn(4, TurnRole.CLOSING, closingLine, null, closingChoices));
+
+        return Optional.of(new SessionDialogueDraft(placeCode, emotion, List.copyOf(turns), false));
     }
 
     private List<DialogueChoice> parseStandardChoices(JsonNode choicesNode) {

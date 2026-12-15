@@ -20,6 +20,8 @@ import com.onestep.ai.safety.SafetyGuardService;
 import com.onestep.ai.topic.ChildProfileContext;
 import com.onestep.ai.topic.TopicCandidate;
 import com.onestep.ai.topic.TopicRecommendationEngine;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.List;
 import java.util.Objects;
@@ -129,11 +131,12 @@ public class DialogueSessionService {
             isFallback = false;
             elapsedMs = Math.max(0L, (System.nanoTime() - start) / 1_000_000L);
         } else {
-            String prompt = promptBuilder.buildDraftPrompt(
+            String systemPrompt = promptBuilder.buildDraftSystemPrompt();
+            String userPrompt = promptBuilder.buildDraftUserPrompt(
                     placeCode, npcName, req.npcPersonality(), selectedTopic, profile, ragContext
             );
             AiExecutionResult<SessionDialogueDraft> execResult = resilientExecutor.execute(
-                    () -> callAndValidateDraft(prompt, placeCode, selectedTopic.npcEmotion(), profile.commLevel()),
+                    () -> callAndValidateDraft(systemPrompt, userPrompt, placeCode, selectedTopic.npcEmotion(), profile.commLevel()),
                     Objects::nonNull,
                     () -> fallbackContentLoader.load(placeCode, req.dbDefaultContentJson())
             );
@@ -252,12 +255,16 @@ public class DialogueSessionService {
     }
 
     private SessionDialogueDraft callAndValidateDraft(
-            String prompt,
+            String systemPrompt,
+            String userPrompt,
             PlaceCode placeCode,
             EmotionType emotion,
             int commLevel
     ) {
-        String raw = chatDialogueModel.chat(prompt);
+        String raw = chatDialogueModel
+                .chat(SystemMessage.from(systemPrompt), UserMessage.from(userPrompt))
+                .aiMessage()
+                .text();
         return draftValidator.parseAndValidate(raw, placeCode, emotion, commLevel)
                 .orElseThrow(() -> new IllegalStateException("AI 4턴 Draft JSON 검증 실패"));
     }

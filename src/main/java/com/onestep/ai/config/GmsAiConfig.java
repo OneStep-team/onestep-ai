@@ -25,22 +25,22 @@ public class GmsAiConfig {
 
     @Bean(name = "chatDialogueModel")
     public ChatModel chatDialogueModel(GmsAiProperties props) {
-        return buildChatModel("chatDialogueModel", props.chatModel(), props);
+        return buildChatModel("chatDialogueModel", props.chatModel(), props, true);
     }
 
     @Bean(name = "fastRefineModel")
     public ChatModel fastRefineModel(GmsAiProperties props) {
-        return buildChatModel("fastRefineModel", props.fastModel(), props);
+        return buildChatModel("fastRefineModel", props.fastModel(), props, false);
     }
 
     @Bean(name = "evalModel")
     public ChatModel evalModel(GmsAiProperties props) {
-        return buildChatModel("evalModel", props.evalModel(), props);
+        return buildChatModel("evalModel", props.evalModel(), props, false);
     }
 
     @Bean(name = "reportModel")
     public ChatModel reportModel(GmsAiProperties props) {
-        return buildChatModel("reportModel", props.reportModel(), props);
+        return buildChatModel("reportModel", props.reportModel(), props, false);
     }
 
     @Bean(name = "gmsOpenAiRestClient")
@@ -63,15 +63,15 @@ public class GmsAiConfig {
         return executor;
     }
 
-    private ChatModel buildChatModel(String beanName, String modelName, GmsAiProperties props) {
+    private ChatModel buildChatModel(String beanName, String modelName, GmsAiProperties props, boolean jsonMode) {
         if (props.mockEnabled() || !props.isApiKeyConfigured()) {
             log.info("[AI Init] {} -> MockChatModel 활성화 (mockEnabled={}, apiKeyConfigured={})",
                     beanName, props.mockEnabled(), props.isApiKeyConfigured());
             return new MockChatModel(modelName);
         }
-        log.info("[AI Init] {} -> OpenAiChatModel(SSAFY GMS) 등록 (model={}, timeout={}s)",
-                beanName, modelName, props.timeoutSeconds());
-        return OpenAiChatModel.builder()
+        log.info("[AI Init] {} -> OpenAiChatModel(SSAFY GMS) 등록 (model={}, jsonMode={}, timeout={}s)",
+                beanName, modelName, jsonMode, props.timeoutSeconds());
+        OpenAiChatModel.OpenAiChatModelBuilder builder = OpenAiChatModel.builder()
                 .baseUrl(props.baseUrl())
                 .apiKey(props.apiKey())
                 .modelName(modelName)
@@ -79,8 +79,11 @@ public class GmsAiConfig {
                 // NF1308 10초 제한 초과 방지를 위해 HTTP 클라이언트 자동 재시도는 0으로 두고 AiResilientExecutor가 제어한다.
                 .maxRetries(0)
                 .logRequests(props.logRequests())
-                .logResponses(props.logRequests())
-                .build();
+                .logResponses(props.logRequests());
+        if (jsonMode) {
+            builder.responseFormat("json_object");
+        }
+        return builder.build();
     }
 
     /**

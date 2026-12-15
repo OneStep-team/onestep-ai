@@ -11,16 +11,17 @@ import com.onestep.ai.topic.TopicPromptSummarizerService;
 import com.onestep.ai.topic.TopicSummarizeRequest;
 import com.onestep.ai.topic.TopicSummarizeResponse;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * 실제 SSAFY GMS 5단계 퀄리티 및 응답 시간(NF1303/NF1308) 확인용 옵트인 테스트 (~22 Credit).
+ * 실제 SSAFY GMS 5단계 퀄리티 및 응답 시간(NF1303/NF1308) 확인용 옵트인 테스트 (~18 Credit).
  * ./gradlew test --no-daemon -DrunLiveTests=true --tests "*DialogueLiveQualityTest*"
  */
-@SpringBootTest(properties = "ai.gms.mock-enabled=false")
+@SpringBootTest(properties = {"ai.gms.mock-enabled=false", "ai.gms.chat-model=gpt-4.1"})
 @EnabledIfSystemProperty(named = "runLiveTests", matches = "true")
 class DialogueLiveQualityTest {
 
@@ -86,13 +87,17 @@ class DialogueLiveQualityTest {
         ));
 
         SessionDraftCache.CachedSessionDraft cached = sessionDraftCache.get(sessionId).orElseThrow();
-        System.out.println("[LIVE_DIALOGUE_DRAFT] elapsedMs=" + draftResp.elapsedMs()
+        System.out.println("[LIVE_DIALOGUE_DRAFT] model=gpt-4.1, elapsedMs=" + draftResp.elapsedMs()
+                + ", within5s=" + (draftResp.elapsedMs() <= 5_000L)
                 + ", fallback=" + draftResp.isFallback()
                 + ", ragDocsUsed=" + draftResp.ragDocsUsed());
-        cached.draft().turns().forEach(t ->
-                System.out.println("  Turn " + t.turnNo() + " (" + t.turnRole() + "): "
-                        + t.npcLine() + " | choices=" + t.choices().size())
-        );
+        cached.draft().turns().forEach(t -> {
+            String choices = t.choices().stream()
+                    .map(c -> c.text() + "(" + c.emoji() + ")")
+                    .collect(Collectors.joining(" / "));
+            System.out.println("  Turn " + t.turnNo() + " (" + t.turnRole() + "): "
+                    + t.npcLine() + " | [" + choices + "] | hint=" + t.hint());
+        });
 
         assertThat(draftResp.isFallback()).isFalse();
         assertThat(draftResp.elapsedMs()).isLessThan(10_000L);

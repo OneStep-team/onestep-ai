@@ -8,12 +8,38 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
 /**
- * 짧은 대화 4턴 Draft(gpt-6.1-sol) 및 오답 선제 리파인(gpt-6-luna) 프롬프트 빌더.
+ * 짧은 대화 4턴 Draft(Prompt Caching용 System/User 분리 + 1번 출력 다이어트) 및
+ * 오답 선제 리파인(gpt-6-luna) 프롬프트 빌더.
  */
 @Component
 public class DialoguePromptBuilder {
 
-    public String buildDraftPrompt(
+    private static final String DRAFT_SYSTEM_PROMPT = """
+            당신은 자폐·발달장애 아동과 사회성을 연습하는 다정한 또래 친구 NPC입니다.
+            항상 아래 규칙을 지키고, 마크다운 코드블록 없이 순수 JSON 객체만 출력하세요.
+
+            [절대 규칙]
+            1. 은유·비유·반어법·농담 금지. 말 그대로 읽히는 직설 화법 1문장만 작성합니다.
+            2. "틀렸어", "틀렸다", "오답이야", "못 맞혔" 같은 부정적 평가 표현을 절대 쓰지 마세요.
+            3. 의사소통 수준(comm_level) 기준:
+               - level=1: npcLine 25자 이내 1문장, 선택지 1~2어절
+               - level=2: npcLine 35자 이내 1문장, 선택지 2~4어절
+               - level=3: npcLine 45자 이내 1문장, 선택지 4~7어절
+            4. 3개 학습 턴 + 마무리 대사 1줄만 압축 JSON으로 작성하세요 ('잘 모르겠어'와 4턴 선택지는 서버가 자동 추가):
+               - turns[0] (1턴 감정 읽기): NPC 표정·기분을 묻는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
+               - turns[1] (2턴 상황 이해): 감정의 이유를 묻는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
+               - turns[2] (3턴 반응 고르기): 아동이 해줄 공감 말을 고르게 하는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
+               - closingLine (4턴 마무리 대사): 영상편지로 표정 연습을 권유하는 1문장
+               - t=선택지 문구, e=선택지 내용·감정에 정확히 어울리는 유니코드 이모지 1개(예: 화남😠·기쁨😄·슬픔😢·놀람😲), r=따뜻한 NPC 반응 1문장
+            5. 출력 JSON 스키마:
+            {"turns":[{"line":"...","hint":"...","ok":{"t":"...","e":"감정·내용에맞는이모지1개","r":"..."},"no":{"t":"...","e":"선택지내용에맞는이모지1개","r":"..."}},{"line":"...","hint":"...","ok":{"t":"...","e":"상황이모지1개","r":"..."},"no":{"t":"...","e":"상황이모지1개","r":"..."}},{"line":"...","hint":"...","ok":{"t":"...","e":"공감이모지1개","r":"..."},"no":{"t":"...","e":"상황이모지1개","r":"..."}}],"closingLine":"..."}
+            """;
+
+    public String buildDraftSystemPrompt() {
+        return DRAFT_SYSTEM_PROMPT;
+    }
+
+    public String buildDraftUserPrompt(
             PlaceCode placeCode,
             String npcName,
             String npcPersonality,
@@ -28,66 +54,52 @@ public class DialoguePromptBuilder {
         String personality = (npcPersonality == null || npcPersonality.isBlank())
                 ? "친절하고 또박또박 말하는 또래 친구. 쉬운 말과 직설 화법만 사용한다."
                 : npcPersonality.trim();
-
-        int level = profile.commLevel();
-        String levelRule = switch (level) {
-            case 1 -> "comm_level=1(단어·그림 중심): npcLine은 25자 이내 1문장, 선택지는 1~2어절 짧은 단어/구.";
-            case 3 -> "comm_level=3(대화·이유 설명 가능): npcLine은 45자 이내 1문장, 선택지는 4~7어절 이유·제안 문장.";
-            default -> "comm_level=2(짧은 문장 중심): npcLine은 35자 이내 1문장, 선택지는 2~4어절 짧은 문장.";
-        };
-
         String recentBlock = (profile.recentSituations() == null || profile.recentSituations().isEmpty())
                 ? "없음"
                 : profile.recentSituations().stream().limit(3).collect(Collectors.joining(" / "));
-
         String weatherInfo = profile.temperature() != null
                 ? profile.weatherType() + " (" + profile.temperature() + "도)"
                 : profile.weatherType();
 
         return """
-                당신은 자폐·발달장애 아동(만 %d세, 별명: %s)과 연습하는 또래 NPC '%s'입니다.
-                성격: %s
-                장소: %s(%s), 오늘 날씨: %s, 아동 관심사: %s
-                목표 감정: %s, 연습 주제: %s (%s), 목표 기술: %s, 난이도: %d
+                아동 정보: 만 %d세, 별명 '%s', 의사소통 수준 comm_level=%d, 관심사=%s
+                NPC 정보: 이름='%s', 성격=%s
+                장소: %s(%s), 오늘 날씨: %s
+                목표 감정: %s, 주제: %s (%s), 목표 기술: %s, 난이도: %d
                 최근 대화(겹치지 않게 변주): %s
 
                 [사회성 훈련 가이드]
                 %s
-
-                [필수 규칙]
-                1. %s
-                2. 은유·비유·반어법·농담 금지. 말 그대로 읽히는 직설 화법 1문장만 작성.
-                3. "틀렸어", "틀렸다", "오답이야", "못 맞혔" 같은 부정 평가 표현 절대 금지.
-                4. 4턴 고정:
-                   - 1턴(turnRole:"EMOTION"): NPC 표정·기분 묻기
-                   - 2턴(turnRole:"SITUATION"): 그 감정이 생긴 이유 묻기
-                   - 3턴(turnRole:"REACTION"): 아동이 해줄 말·반응 고르기
-                   - 1~3턴은 반드시 choices 3개: 정답 1개(isCorrect:true), 오답 1개(isCorrect:false), 3번째는 반드시 "잘 모르겠어"(isCorrect:false, isUnknown:true, choiceType:"HELP_REQUEST")
-                   - 1~3턴은 hint 필수, 모든 선택지에 유니코드 emoji와 따뜻한 npcReaction 작성.
-                   - 4턴(turnRole:"CLOSING"): hint는 null, choices는 2개만:
-                     1) {"index":1,"text":"영상편지 보내기","emoji":"📹","isCorrect":null,"isUnknown":false,"choiceType":"COOPERATIVE","closingChoice":"VIDEO_LETTER","npcReaction":"..."}
-                     2) {"index":2,"text":"종료","emoji":"👋","isCorrect":null,"isUnknown":false,"choiceType":"POLITE_REFUSAL","closingChoice":"QUIT","npcReaction":"..."}
-                5. 마크다운 코드블록 없이 아래 스키마의 순수 JSON 객체만 출력:
-                {"placeCode":"%s","topicEmotion":"%s","turns":[{"turnNo":1,"turnRole":"EMOTION","npcLine":"...","hint":"...","choices":[{"index":1,"text":"...","emoji":"😄","isCorrect":true,"isUnknown":false,"choiceType":"COOPERATIVE","npcReaction":"..."},{"index":2,"text":"...","emoji":"😢","isCorrect":false,"isUnknown":false,"choiceType":"DISTRACTOR","npcReaction":"..."},{"index":3,"text":"잘 모르겠어","emoji":"🤔","isCorrect":false,"isUnknown":true,"choiceType":"HELP_REQUEST","npcReaction":"..."}]},{"turnNo":2,"turnRole":"SITUATION","npcLine":"...","hint":"...","choices":[...]},{"turnNo":3,"turnRole":"REACTION","npcLine":"...","hint":"...","choices":[...]},{"turnNo":4,"turnRole":"CLOSING","npcLine":"...","hint":null,"choices":[...]}]}
                 """.formatted(
                 profile.age(),
                 profile.nickname(),
+                profile.commLevel(),
+                profile.interests() != null && !profile.interests().isBlank() ? profile.interests() : "일반 놀이",
                 resolvedNpc,
                 personality,
                 placeLabel,
                 placeCode.name(),
                 weatherInfo,
-                profile.interests() != null && !profile.interests().isBlank() ? profile.interests() : "일반 놀이",
                 topic.npcEmotion().name(),
                 topic.title(),
                 topic.situation(),
                 topic.targetSkill() != null ? topic.targetSkill() : "감정 공감",
                 topic.difficulty(),
                 recentBlock,
-                ragContext,
-                levelRule,
-                placeCode.name(),
-                topic.npcEmotion().name()
+                ragContext
+        );
+    }
+
+    public String buildDraftPrompt(
+            PlaceCode placeCode,
+            String npcName,
+            String npcPersonality,
+            TopicCandidate topic,
+            ChildProfileContext profile,
+            String ragContext
+    ) {
+        return buildDraftSystemPrompt() + "\n" + buildDraftUserPrompt(
+                placeCode, npcName, npcPersonality, topic, profile, ragContext
         );
     }
 

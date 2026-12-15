@@ -87,4 +87,48 @@ class DialogueDraftValidatorTest {
         String noUnknown = VALID_DRAFT_JSON.replace("잘 모르겠어", "화나 보여").replace("\"isUnknown\": true", "\"isUnknown\": false");
         assertThat(validator.parseAndValidate(noUnknown, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 2)).isEmpty();
     }
+
+    @Test
+    void inflatesCompact3TurnJsonWithAutoUnknownAndClosingChoices() {
+        String compactJson = """
+                {
+                  "turns": [
+                    {
+                      "line": "하늘아! 나 지금 얼굴이 왜 이럴까?",
+                      "hint": "내 찌푸린 눈썹을 한번 봐줄래?",
+                      "ok": {"t": "화나 보여", "e": "😠", "r": "맞아, 조금 속상해서 화가 났어."},
+                      "no": {"t": "기뻐 보여", "e": "😄", "r": "지금은 웃고 있는 게 아니야~"}
+                    },
+                    {
+                      "line": "친구가 미끄럼틀 새치기를 했어. 왜 화났을까?",
+                      "hint": "차례를 지키지 않았기 때문이야.",
+                      "ok": {"t": "새치기를 해서", "e": "🛝", "r": "응, 먼저 기다리고 있었거든."},
+                      "no": {"t": "날씨가 흐려서", "e": "☁️", "r": "날씨 때문은 아니야~"}
+                    },
+                    {
+                      "line": "화난 나한테 어떤 말을 해줄래?",
+                      "hint": "차례를 지키자고 따뜻하게 말해 보자.",
+                      "ok": {"t": "많이 속상했겠다", "e": "💛", "r": "고마워! 네가 알아줘서 기분이 풀려."},
+                      "no": {"t": "집에 갈래", "e": "🏠", "r": "잠깐 이야기만 더 들어줄래?"}
+                    }
+                  ],
+                  "closingLine": "이제 화면에서 같이 표정 연습해 볼까?"
+                }
+                """;
+
+        Optional<SessionDialogueDraft> inflated =
+                validator.parseAndValidate(compactJson, PlaceCode.PLAYGROUND, EmotionType.ANGRY, 2);
+
+        assertThat(inflated).isPresent();
+        assertThat(inflated.get().turns()).hasSize(4);
+        assertThat(inflated.get().turns().get(0).choices()).hasSize(3);
+        assertThat(inflated.get().turns().get(0).choices().get(2).text()).isEqualTo("잘 모르겠어");
+        assertThat(inflated.get().turns().get(0).choices().get(2).isUnknown()).isTrue();
+        assertThat(inflated.get().turns().get(3).choices()).hasSize(2);
+        assertThat(inflated.get().turns().get(3).choices()).allSatisfy(c -> assertThat(c.isCorrect()).isNull());
+
+        String forbiddenCompact = compactJson.replace("지금은 웃고 있는 게 아니야~", "틀렸어! 다시 해봐.");
+        assertThat(validator.parseAndValidate(forbiddenCompact, PlaceCode.PLAYGROUND, EmotionType.ANGRY, 2))
+                .isEmpty();
+    }
 }

@@ -34,7 +34,7 @@ public record GmsAiProperties(
             baseUrl = "https://gms.ssafy.io/gmsapi/api.openai.com/v1";
         }
         if (chatModel == null || chatModel.isBlank()) {
-            chatModel = "gpt-6.1-sol";
+            chatModel = "gpt-4.1";
         }
         if (fastModel == null || fastModel.isBlank()) {
             fastModel = "gpt-6-luna";

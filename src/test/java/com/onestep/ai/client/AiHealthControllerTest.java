@@ -33,9 +33,11 @@ class AiHealthControllerTest {
                 .body(String.class);
 
         assertThat(rawBody).contains("\"status\":\"UP\"");
-        assertThat(rawBody).contains("gpt-6.1-sol");
+        assertThat(rawBody).contains(properties.chatModel());
         assertThat(rawBody).contains("whisper-1");
         assertThat(rawBody).contains("gpt-4o-mini-tts");
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, true, false).chatModel())
+                .isEqualTo("gpt-4.1");
         if (properties.isApiKeyConfigured()) {
             assertThat(rawBody).doesNotContain(properties.apiKey());
         }
