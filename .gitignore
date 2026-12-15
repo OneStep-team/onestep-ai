@@ -1,0 +1,23 @@
+# Gradle
+.gradle/
+build/
+out/
+
+# Environment & Local Secrets (절대 커밋 금지)
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.properties
+*.local.yml
+*.local.properties
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Frontend / Node (추후 mediapipe-client)
+node_modules/
+dist/

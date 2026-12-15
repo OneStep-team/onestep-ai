@@ -1,0 +1,22 @@
+server:
+  port: ${AI_SERVER_PORT:8081}
+
+spring:
+  application:
+    name: onestep-ai
+  config:
+    import: optional:file:.env[.properties]
+
+ai:
+  gms:
+    api-key: ${GMS_API_KEY:}
+    base-url: ${GMS_OPENAI_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+    chat-model: ${AI_CHAT_MODEL:gpt-6.1-sol}
+    fast-model: ${AI_FAST_MODEL:gpt-6-luna}
+    eval-model: ${AI_EVAL_MODEL:gpt-6.1-sol}
+    report-model: ${AI_REPORT_MODEL:gpt-6-astra}
+    stt-model: ${AI_STT_MODEL:whisper-1}
+    tts-model: ${AI_TTS_MODEL:gpt-4o-mini-tts}
+    timeout-seconds: ${AI_TIMEOUT_SECONDS:10}
+    mock-enabled: ${AI_MOCK_ENABLED:false}
+    log-requests: ${AI_LOG_REQUESTS:false}

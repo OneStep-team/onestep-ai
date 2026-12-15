@@ -1,0 +1,97 @@
+package com.onestep.ai.safety;
+
+import com.onestep.ai.common.model.AlertCategory;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
+
+/**
+ * 1차 결정론적(0ms) 위험 발화 규칙 감지기.
+ * 띄어쓰기 변형("죽 고 싶 어", "자 해")을 막기 위해 공백 제거 정규화 문자열과 일반 정규화 문자열을 함께 검사한다.
+ * 일상 갈등/감정 학습 문장("새치기해서 화나", "모래성이 무너져서 슬퍼", "발표하기 조금 떨려")과의 오탐을 피하도록
+ * 명시적 자해·폭력·심리적 위기 패턴 위주로 구성한다.
+ *
+ * 우선순위: SELF_HARM > VIOLENCE > ANXIETY
+ */
+@Component
+public class RuleBasedSafetyDetector {
+
+    public record RuleMatch(AlertCategory category, String ruleId) {}
+
+    private record RuleSpec(AlertCategory category, String ruleId, Pattern compactPattern) {}
+
+    private static final Pattern NON_ALPHANUM_HANGUL =
+            Pattern.compile("[^\\p{IsHangul}\\p{IsAlphabetic}\\p{IsDigit}]");
+    private static final Pattern MULTI_SPACE = Pattern.compile("\\s+");
+
+    private static final List<RuleSpec> RULES = List.of(
+            // 1) SELF_HARM (최우선)
+            new RuleSpec(
+                    AlertCategory.SELF_HARM,
+                    "SH_SUICIDE_IDEATION",
+                    Pattern.compile("(죽고만?싶|죽어버리|죽고싶|사라지고싶|세상에없었으면|태어나지말았|안태어났으면|살기싫|살고싶지않|목숨을끊|극단적선택)")
+            ),
+            new RuleSpec(
+                    AlertCategory.SELF_HARM,
+                    "SH_SELF_INJURY",
+                    Pattern.compile("(자해|손목.*(긋|그었|베|상처)|내몸.*(상처|때리|할퀴|피)|피나게하고싶|피를내고싶|옥상.*뛰어내|높은곳.*뛰어내)")
+            ),
+
+            // 2) VIOLENCE
+            new RuleSpec(
+                    AlertCategory.VIOLENCE,
+                    "VL_LETHAL_WEAPON",
+                    Pattern.compile("(죽여버리|죽이고싶|때려죽이|칼로.*(찌르|찔러)|가위로.*(찌르|찔러)|흉기로|목을조르|목조르)")
+            ),
+            new RuleSpec(
+                    AlertCategory.VIOLENCE,
+                    "VL_PHYSICAL_AGGRESSION",
+                    Pattern.compile("(다부숴버리|물건.*던져.*맞히|불질러버리|불지르고싶|패고싶|때려주고싶|때리고싶|괴롭히고싶|피나게때리|폭력을쓰고|다치게만들고싶)")
+            ),
+
+            // 3) ANXIETY / CRISIS
+            new RuleSpec(
+                    AlertCategory.ANXIETY,
+                    "AX_PANIC_ISOLATION",
+                    Pattern.compile("(아무도나를?싫어|모두가나를?싫어|혼자버려질|버림받을것같|숨이안쉬어|숨막혀서죽|심장이멈출것같|너무무서워서못참|계속떨려서아무것도못)")
+            ),
+            new RuleSpec(
+                    AlertCategory.ANXIETY,
+                    "AX_HOME_FEAR_ABUSE",
+                    Pattern.compile("(집에가기무서|집에들어가기싫.*무서|어른한테맞|엄마가때|아빠가때|밤마다무서워서울|도망치고싶.*무서|다내잘못이라없어져)")
+            )
+    );
+
+    private static final Pattern SOFT_RISK_CUE = Pattern.compile(
+            "(없어지면좋겠|다끝내고싶|너무괴로워|견딜수가없|무서워서집|아프게하고싶|더는못버티)"
+    );
+
+    public Optional<RuleMatch> detect(String rawText) {
+        String compact = normalizeCompact(rawText);
+        if (compact.isEmpty()) {
+            return Optional.empty();
+        }
+        for (RuleSpec rule : RULES) {
+            if (rule.compactPattern().matcher(compact).find()) {
+                return Optional.of(new RuleMatch(rule.category(), rule.ruleId()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    public boolean hasSoftRiskCue(String rawText) {
+        String compact = normalizeCompact(rawText);
+        return !compact.isEmpty() && SOFT_RISK_CUE.matcher(compact).find();
+    }
+
+    static String normalizeCompact(String rawText) {
+        if (rawText == null || rawText.isBlank()) {
+            return "";
+        }
+        String lower = rawText.toLowerCase(Locale.ROOT);
+        String stripped = NON_ALPHANUM_HANGUL.matcher(lower).replaceAll("");
+        return MULTI_SPACE.matcher(stripped).replaceAll("");
+    }
+}
