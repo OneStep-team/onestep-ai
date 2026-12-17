@@ -81,8 +81,8 @@ oneSetp/
    - `SCR-SES-002`는 아동이 수락/거절 버튼을 누르기 전까지 화면을 고정하고, 대기 동안 `preloadFaceLandmarker()` + `POST /prepare`로 NPC 인사·힌트·축하 TTS를 사전 준비.
    - `SCR-SES-003`에서는 말하기 버튼 없이 **핸즈프리 VAD**(`isNpcSpeaking` 중 에코 차단 일시정지 + `comm_level`별 침묵 `4.5s/3.5s/3.0s` 종료)와 **발화 전 2.0초 버퍼 피크-윈도우**(`>=400ms` 또는 `>=30% & peak >= 0.55`)로 입을 움직이며 말할 때도 자연스러운 표정을 인정.
 5. **한국 아동발달센터 SOAP 기반 성장 리포트 (`GrowthReportService`, `F1314`)**:
-   - Java `ClinicalMetricsAnalyzer`가 1차 정답률(`'잘 모르겠어'` 분리), `NO_FACE`/`NO_RESPONSE`(`null` 유지), 촉구 수준 5단계, 수용-표현 격차, 반응 잠복기·눈맞춤 추이를 `0ms` 사전 산출해 LLM 수치 왜곡을 차단.
-   - `gpt-6-astra`가 강점 우선(Strengths-First)·비낙인 원칙으로 **개요·강점 / 수용·사회인지 / 표현·비언어 / 상담사 임상 소견 / 안전 관찰 / 차기 방향 / RAG 기반 비중복 가정 미션 2종**을 생성해 기존 `guardian_reports.summary` · `home_mission` 컬럼에 그대로 저장 가능하게 반환.
+   - Java `ClinicalMetricsAnalyzer`가 AI 서버 내부에서 1차 정답률(`'잘 모르겠어'` 분리), `NO_FACE`/`NO_RESPONSE`(`null` 유지), 촉구 수준 5단계, 수용-표현 격차, 반응 잠복기·눈맞춤 추이를 `0ms` 사전 산출해 LLM 수치 왜곡(환각)을 차단.
+   - `gpt-6-astra`가 강점 우선(Strengths-First)·비낙인 원칙으로 **개요·강점 / 수용·사회인지 / 표현·비언어 / 상담사 임상 소견 / 안전 관찰 / 차기 방향 / RAG 기반 비중복 가정 미션 2종**을 생성해 `guardian_reports.summary` · `home_mission` · `detail(JSON)`에 저장 가능하게 반환 *(외부 `metrics` 필드는 미반환, 차트는 BE 7~9번 SQL 집계)*.
 
 ---
 
@@ -122,7 +122,7 @@ oneSetp/
 | 12 | `POST /api/ai/video-letter/evaluate-audio` | 영상편지 판정 (`multipart/form-data`) | Part `metadata`(위 JSON), Part `audio`(WebM/WAV 등) | 위와 동일 (`whisper-1` 메모리 STT 선행 후 통합 판정, 1차 비스포일러 · `NO_RESPONSE` 시 모범 답안 포함) |
 | 13 | `GET /api/ai/video-letter/sessions/{id}/summary` | 세션 종료·리포트 전 오답 이력 확인 | Path `sessionId` | `totalWrongCount`, `expressionWrongCount`, `speechWrongCount`, `attemptLogs[]` |
 | 14 | `DELETE /api/ai/video-letter/sessions/{id}/cache` | 리포트 생성 완료 후 캐시 정리 | Path `sessionId` | `204 No Content` (`CoachingAudioCache` + `VideoLetterSessionTracker` 정리) |
-| 15 | `POST /api/ai/reports/generate` | 세션 `DONE` 시 BE `@Async` 호출 (`F1314`) | `{sessionId, sessionStatus, placeCode, npcName, topicId, topicTitle, topicSituation, targetEmotion, targetSkill, closingChoice, isFallback, durationSeconds, childProfile, chatTurns, videoLetterAttempts, safetyAlerts, previousBaseline, ragDocuments}` | `status(DONE\|FAILED)`, `summary`, `homeMission`, `detail`(6영역+미션2+차기계획), `metrics`, `updatedLearningProfile`(8필드), `ragDocsUsed`, `ragSources`, `isFallback`, `retryRecommended` |
+| 15 | `POST /api/ai/reports/generate` | 세션 `DONE` 시 BE `@Async` 호출 (`F1314`) | `{sessionId, sessionStatus, placeCode, npcName, topicId, topicTitle, topicSituation, targetEmotion, targetSkill, closingChoice, isFallback, durationSeconds, childProfile, chatTurns, videoLetterAttempts, safetyAlerts, previousBaseline, ragDocuments}` | `status(DONE\|FAILED)`, `summary`, `homeMission`, `detail`(JSON 6영역+미션2+차기계획), `updatedLearningProfile`(8필드), `ragDocsUsed`, `ragSources`, `isFallback`, `retryRecommended` |
 
 ---
 

@@ -46,7 +46,7 @@
 | **12** | `POST /api/ai/video-letter/evaluate-audio` | `200` | 영상편지 핸즈프리 발화 종료 시 | `metadata`(수치 JSON) + `audio`(WebM 파일) 전달해 `whisper-1` STT + 통합 판정 | STT 텍스트·판정·`feedbackAudios[]`·누적 오답 받아 `video_letter_attempts` 저장 |
 | **13** | `GET /api/ai/video-letter/sessions/{sessionId}/summary` | `200` | 영상편지 종료 직후 / 리포트 전 | `sessionId`로 누적 오답·시도 로그 조회 | 총 오답 횟수·시도 이력 확인 및 `15번 /reports/generate` 연계 |
 | **14** | `DELETE /api/ai/video-letter/sessions/{sessionId}/cache` | `204` | 리포트 생성 완료 후 | `sessionId`로 시나리오 음성 캐시·추적 이력 정리 | 반환 본문 없음(세션 종료 메모리 정리 완료) |
-| **15** | `POST /api/ai/reports/generate` | `200` | 세션 `DONE` 시 BE `@Async` | DB 집계(`chatTurns`, `videoLetterAttempts`, `alerts`), RAG, 이전 추이 전달 | `summary`·`homeMission`을 `guardian_reports` 저장 + `child_learning_profiles` `UPSERT` |
+| **15** | `POST /api/ai/reports/generate` | `200` | 세션 `DONE` 시 BE `@Async` | DB 집계(`chatTurns`, `videoLetterAttempts`, `alerts`), RAG, 이전 추이 전달 | `summary`·`homeMission`·`detail(JSON)`을 `guardian_reports` 저장 + `child_learning_profiles` `UPSERT` *(차트는 7~9번 SQL 집계)* |
 
 ---
 
@@ -311,9 +311,9 @@
 ### 15. `POST /api/ai/reports/generate`
 - **언제 호출**: 학습 세션 완료(`DONE`) 직후 BE가 `guardian_reports(GENERATING)`를 저장한 뒤 **비동기(`@Async`) 스레드**에서 호출 (`F1314`)
 - **왜 던지나 (Request 목적)**: DB에 쌓인 4턴 선택·영상편지 결과·위험 알림·이전 세션 추이·`rag_documents`를 넘겨 환각 없는 정량 지표 계산 + 한국 아동발달센터 SOAP 리포트·가정 미션을 생성하기 위해 전달
-- **받아서 어디에 쓰나 (Response 활용)**: `summary`·`homeMission`을 `guardian_reports`에 `DONE`(실패 시 `FAILED`+재생성 버튼) 저장, `detail`은 대시보드/상담사 화면 활용, `updatedLearningProfile`은 `child_learning_profiles`에 `UPSERT`
+- **받아서 어디에 쓰나 (Response 활용)**: `summary`·`homeMission`·`detail(JSON)`을 `guardian_reports`에 `DONE`(실패 시 `FAILED`+재생성 버튼) 저장, `updatedLearningProfile`은 `child_learning_profiles`에 `UPSERT` *(차트 수치는 BE가 7~9번 SQL 집계, 내부 정량 계산은 AI 서버 프롬프트 근거 전용)*
 - **Request**: `sessionId`, `sessionStatus`(`SessionStatus`), `placeCode`, `npcName`, `topicId`, `topicTitle`, `topicSituation`, `targetEmotion`, `targetSkill`, `closingChoice`(`ClosingChoice|null`), `isFallback`, `durationSeconds`, `childProfile`(`ChildProfileContext`), `chatTurns`(`List<ChatTurnMetric>`), `videoLetterAttempts`(`List<VideoLetterAttemptMetric>`, 빈 리스트면 트래커 자동 연계), `safetyAlerts`(`List<SafetyAlertMetric>`), `previousBaseline`(`PreviousBaselineMetric|null`), `ragDocuments`(`List<RagDocumentInput>`)
-- **Response (`200`)**: `sessionId`, `status`(`DONE|FAILED`), `summary`(`String`), `homeMission`(`String`), `detail`(`GrowthReportDetail`), `metrics`(`ClinicalMetricsSummary`), `updatedLearningProfile`(`UpdatedLearningProfile`), `ragDocsUsed`, `ragSources`(`List<String>`), `modelUsed`, `isFallback`, `retryRecommended`, `elapsedMs`
+- **Response (`200`)**: `sessionId`, `status`(`DONE|FAILED`), `summary`(`String`), `homeMission`(`String`), `detail`(`GrowthReportDetail`), `updatedLearningProfile`(`UpdatedLearningProfile`), `ragDocsUsed`, `ragSources`(`List<String>`), `modelUsed`, `isFallback`, `retryRecommended`, `elapsedMs`
 ```json
 {
   "sessionId": 101,
@@ -363,5 +363,4 @@
 | `FeedbackAudioClip` | `kind`(`String`), `text`(`String`), `audioBase64`(`String|null`), `mimeType`(`"audio/mpeg"`) |
 | `VideoLetterAttemptRecord` | `attemptNo`, `isGuided`, `topicTitle`, `targetEmotion`, `detectedEmotion`, `peakConfidence`, `targetMatchRatio`, `eyeContactRatio`, `speechText`, `isExpressionOk`, `isSpeechOk`, `isSuccess`, `failureReason`, `exceptionType`, `isBlocked`, `dominantExpressionCue`, `speechStartLatencyMs`, `speechDurationMs`, `targetMatchedDurationMs`, `facePresenceRatio`, `lowVolumeDetected`, `speechWordCount` |
 | `GrowthReportDetail` | `sessionOverview`, `parentStrengthSummary`, `receptiveCognitiveAnalysis`, `expressiveNonverbalAnalysis`, `counselorClinicalImpression`, `safetyObservation`, `homeMissions`[2](`title`,`targetSkill`,`situationAndPrep`,`parentScriptExample`,`coachingTip`,`durationMinutes`), `nextSessionPlan`(`recommendedEmotion`,`recommendedTargetSkill`,`commLevelGuidance`,`therapistFocusPoints`) |
-| `ClinicalMetricsSummary` | `turnSummaries[]`, `overallFirstTryAccuracy`, `totalWrongCount`, `totalUnknownCount`, `weakTurnRole`, `avgDialogueLatencyMs`, `videoLetterPerformed`, `videoAttemptCount`, `videoSucceeded`, `videoPromptLevel`, `avgConfidence`, `maxPeakConfidence`, `avgTargetMatchRatio`, `avgEyeContactRatio`, `eyeContactDeltaFromPrev`, `confusedEmotions[]`, `dominantExpressionCue`, `actualSpeeches[]`, `avgSpeechWordCount`, `avgSpeechStartLatencyMs`, `noFaceCount`, `noResponseCount`, `lowVolumeCount`, `receptiveExpressiveGap`, `safetyAlertCount`, `consolidatedAlerts[]` |
 | `UpdatedLearningProfile` | `completedSessionCount`, `recentTopicIds`, `recentEpisodeSummaries`, `emotionStats`(`attempts`,`successes`,`successRate`), `confusedEmotionPairs`, `weakTurnRole`, `recentClosingChoices`, `lastHomeMission` |

@@ -19,7 +19,6 @@ import com.onestep.ai.common.model.TurnRole;
 import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.rag.DefaultRagCatalog;
 import com.onestep.ai.rag.LightweightRagSelector;
-import com.onestep.ai.report.ClinicalMetricsSummary.ReceptiveExpressiveGap;
 import com.onestep.ai.report.ReportGenerateRequest.ChatAnswerMetric;
 import com.onestep.ai.report.ReportGenerateRequest.ChatTurnMetric;
 import com.onestep.ai.report.ReportGenerateRequest.PreviousBaselineMetric;
@@ -172,8 +171,8 @@ class GrowthReportServiceTest {
         assertThat(resp.isFallback()).isTrue();
         assertThat(resp.retryRecommended()).isTrue();
         assertThat(resp.status()).isEqualTo(ReportStatus.FAILED);
-        assertThat(resp.metrics().receptiveExpressiveGap()).isEqualTo(ReceptiveExpressiveGap.CHAT_ONLY_SESSION);
-        assertThat(resp.summary()).contains("쉬어 갔습니다");
+        assertThat(resp.detail().expressiveNonverbalAnalysis()).contains("쉬어 갔습니다");
+        assertThat(resp.summary()).contains("미진행").contains("쉬어 갔습니다");
         assertThat(resp.homeMission()).contains("가정연계");
     }
 }

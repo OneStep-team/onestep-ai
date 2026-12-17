@@ -94,9 +94,13 @@ class ReportControllerTest {
 
         assertThat(reportResp).isNotNull();
         assertThat(reportResp.status()).isEqualTo(ReportStatus.DONE);
-        assertThat(reportResp.metrics().videoLetterPerformed()).isTrue();
-        assertThat(reportResp.metrics().actualSpeeches()).containsExactly("생일 축하해 나도 정말 기뻐");
-        assertThat(reportResp.summary()).contains("하늘").contains("83.5%");
+        assertThat(reportResp.detail().expressiveNonverbalAnalysis()).isNotBlank();
+        assertThat(reportResp.detail().homeMissions()).hasSize(2);
+        assertThat(reportResp.summary())
+                .contains("하늘")
+                .contains("83.5%")
+                .contains("1회 시도")
+                .contains("생일 축하해 나도 정말 기뻐");
         assertThat(reportResp.homeMission()).contains("가정연계");
 
         // 3. 종료 후 영상편지 캐시 정리 확인

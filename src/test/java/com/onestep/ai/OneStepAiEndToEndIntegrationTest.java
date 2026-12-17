@@ -333,7 +333,8 @@ class OneStepAiEndToEndIntegrationTest {
                 .contains("[5. 차기 회기");
         assertThat(report.homeMission()).contains("가정연계");
         assertThat(report.detail().homeMissions()).hasSize(2);
-        assertThat(report.metrics().videoAttemptCount()).isEqualTo(2);
+        assertThat(report.summary()).contains("2회 시도");
+        assertThat(report.detail().expressiveNonverbalAnalysis()).isNotBlank();
         assertThat(report.updatedLearningProfile().completedSessionCount()).isGreaterThanOrEqualTo(1);
 
         // 12. 세션 종료 후 캐시 일괄 정리 (video-letter cache + dialogue draft)

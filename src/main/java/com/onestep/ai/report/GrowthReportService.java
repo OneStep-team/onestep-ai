@@ -141,7 +141,6 @@ public class GrowthReportService {
                 summary,
                 homeMission,
                 detail,
-                metrics,
                 finalProfile,
                 ragDocs.size(),
                 ragSources,

@@ -23,7 +23,7 @@ npm install @mediapipe/tasks-vision@^0.10.18
 | **`SCR-SES-001`** | 짧은 대화 (`1~4턴`) | 정답 시 `recommendedTransitionDelayMs` 동안 칭찬 재생 후 `0ms` 전환 / 오답 2차+ 시 `highlightCorrectChoice=true` 강조 / `responseLatencyMs` 전송 | `draft`, `refine`, `next-turn` |
 | **`SCR-SES-002`** | 영상편지 전환 예고 | **아동 수락/거절 전 화면 고정(자동 전환 금지)**. 대기 중 `preloadFaceLandmarker()` 호출 | `prepare`, `coaching-pack` |
 | **`SCR-SES-003`** | 영상편지 (`1~3차`) | 진입 즉시 인사 음성 재생 → `startHandsFreeSession()` 실행 → `onAutoSpeechEnded`로 수치+`audioBlob` 전송 → **1차 답 비노출, 2차·`NO_RESPONSE` 모범 답안 표시** → 3차 `isGuided=true` | `evaluate-audio` (or `evaluate`) |
-| **`SCR-GRD-001`** | 보호자 리포트 | `status`: `GENERATING`(로딩) / `DONE`(요약·미션·차트) / `FAILED`([다시 생성] 버튼) | `reports/generate` |
+| **`SCR-GRD-001`** | 보호자 리포트 | `status`: `GENERATING`(로딩) / `DONE`(`summary`·`home_mission`·`detail` 구조화 카드 + SQL 집계 차트) / `FAILED`([다시 생성] 버튼) | `reports/generate` |
 | **`SCR-GRD-004`** | 보호자 주제 등록 | *(선택)* 긴 설명 입력 시 [AI 요약 채우기] → 5개 폼 채움 후 보호자 수정 허용 | `topics/summarize` |
 
 ---
