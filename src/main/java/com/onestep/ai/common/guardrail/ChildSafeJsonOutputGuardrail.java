@@ -76,15 +76,19 @@ public class ChildSafeJsonOutputGuardrail implements OutputGuardrail {
         return success();
     }
 
-    public String stripMarkdownFence(String rawText) {
+    public static String stripMarkdownFence(String rawText) {
+        if (rawText == null) {
+            return "";
+        }
         String trimmed = rawText.trim();
         if (trimmed.startsWith("```")) {
             int firstNewline = trimmed.indexOf('\n');
             if (firstNewline > 0) {
                 trimmed = trimmed.substring(firstNewline + 1);
             }
-            if (trimmed.endsWith("```")) {
-                trimmed = trimmed.substring(0, trimmed.length() - 3);
+            int lastFence = trimmed.lastIndexOf("```");
+            if (lastFence >= 0) {
+                trimmed = trimmed.substring(0, lastFence);
             }
         }
         return trimmed.trim();

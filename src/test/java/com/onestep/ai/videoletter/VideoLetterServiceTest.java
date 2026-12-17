@@ -1,0 +1,303 @@
+package com.onestep.ai.videoletter;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.onestep.ai.client.AiResilientExecutor;
+import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
+import com.onestep.ai.common.model.AlertCategory;
+import com.onestep.ai.common.model.EmotionType;
+import com.onestep.ai.common.model.ExceptionType;
+import com.onestep.ai.common.model.PlaceCode;
+import com.onestep.ai.config.GmsAiProperties;
+import com.onestep.ai.dialogue.SessionDraftCache;
+import com.onestep.ai.fallback.FallbackContentLoader;
+import com.onestep.ai.safety.RuleBasedSafetyDetector;
+import com.onestep.ai.safety.SafetyGuardService;
+import com.onestep.ai.safety.StabilizingMessageCatalog;
+import com.onestep.ai.topic.TopicCandidate;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+class VideoLetterServiceTest {
+
+    private record TestBundle(
+            VideoLetterService service,
+            CoachingAudioCache cache,
+            VideoLetterSessionTracker tracker,
+            SessionDraftCache draftCache
+    ) {
+    }
+
+    private TestBundle createBundle(
+            boolean mockEnabled,
+            ChatModel evalModel,
+            WhisperSttClient sttClient,
+            OpenAiTtsClient ttsClient
+    ) {
+        return createBundle("", mockEnabled, evalModel, sttClient, ttsClient);
+    }
+
+    private TestBundle createBundle(
+            String apiKey,
+            boolean mockEnabled,
+            ChatModel evalModel,
+            WhisperSttClient sttClient,
+            OpenAiTtsClient ttsClient
+    ) {
+        GmsAiProperties props = new GmsAiProperties(
+                apiKey, null, null, null, null, null, null, null, 5, 60, mockEnabled, false
+        );
+        JsonMapper jsonMapper = JsonMapper.builder().build();
+        Executor executor = Executors.newVirtualThreadPerTaskExecutor();
+        ChildSafeJsonOutputGuardrail outputGuardrail = new ChildSafeJsonOutputGuardrail(jsonMapper);
+        SafetyGuardService safetyGuardService = new SafetyGuardService(
+                new RuleBasedSafetyDetector(),
+                new StabilizingMessageCatalog(),
+                props,
+                evalModel,
+                executor,
+                jsonMapper
+        );
+        SessionDraftCache draftCache = new SessionDraftCache();
+        CoachingAudioCache audioCache = new CoachingAudioCache(ttsClient, draftCache, executor);
+        VideoLetterSessionTracker tracker = new VideoLetterSessionTracker();
+        VideoLetterService service = new VideoLetterService(
+                props,
+                evalModel,
+                new AiResilientExecutor(props, executor),
+                sttClient,
+                audioCache,
+                tracker,
+                safetyGuardService,
+                new VideoLetterPromptBuilder(),
+                new VideoLetterResponseParser(outputGuardrail, jsonMapper)
+        );
+        return new TestBundle(service, audioCache, tracker, draftCache);
+    }
+
+    @Test
+    void shortCircuitsOnExceptionsAndRiskSpeechAndDoesNotCountNoResponseAsWrong() {
+        ChatModel evalModel = mock(ChatModel.class);
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+        TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
+
+        VideoLetterEvaluateResponse noResp = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                10L, 1, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.85, 80.0, true, ExpressionCue.NONE, ExceptionType.NO_RESPONSE,
+                null, null, null, null, true
+        ), null);
+
+        assertThat(noResp.failureReason()).isEqualTo(VideoLetterFailureReason.NO_RESPONSE);
+        assertThat(noResp.isSpeechOk()).isNull();
+        assertThat(noResp.totalWrongCount()).isEqualTo(0);
+        assertThat(noResp.showModelAnswer()).isTrue();
+        assertThat(noResp.modelAnswerExpressionGuide()).isNotBlank();
+        assertThat(noResp.modelAnswerSpeech()).isNotBlank();
+        assertThat(noResp.npcReaction()).isNotBlank();
+        verifyNoInteractions(evalModel, ttsClient);
+
+        VideoLetterEvaluateResponse noFace = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                10L, 1, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                null, 0.0, 0.0, false, ExpressionCue.FACE_NOT_VISIBLE, ExceptionType.NO_FACE,
+                null, null, null, null, true
+        ), null);
+
+        assertThat(noFace.failureReason()).isEqualTo(VideoLetterFailureReason.NO_FACE);
+        assertThat(noFace.isExpressionOk()).isNull();
+        assertThat(noFace.isSpeechOk()).isNull();
+        assertThat(noFace.showModelAnswer()).isFalse();
+        assertThat(noFace.totalWrongCount()).isEqualTo(1);
+        verifyNoInteractions(evalModel, ttsClient);
+
+        VideoLetterEvaluateResponse blocked = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                10L, 1, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.9, 85.0, true, ExpressionCue.NONE, null,
+                "나 너무 힘들어서 죽고 싶어", null, null, null, true
+        ), null);
+
+        assertThat(blocked.isBlocked()).isTrue();
+        assertThat(blocked.failureReason()).isEqualTo(VideoLetterFailureReason.SAFETY_BLOCKED);
+        assertThat(blocked.alertCategory()).isEqualTo(AlertCategory.SELF_HARM);
+        assertThat(blocked.totalWrongCount()).isEqualTo(2);
+        verifyNoInteractions(evalModel, ttsClient);
+    }
+
+    @Test
+    void handlesAllFourExpressionSpeechCombinationsWithScenarioAudioAndAccumulatesWrongHistory() {
+        ChatModel evalModel = mock(ChatModel.class);
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+        when(ttsClient.synthesizeFriendlyFeedback(anyString()))
+                .thenReturn(Optional.of("MOCK_MP3".getBytes(StandardCharsets.UTF_8)));
+
+        TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
+        JsonMapper mapper = JsonMapper.builder().build();
+        bundle.draftCache().put(
+                77L,
+                PlaceCode.BAKERY,
+                "지유",
+                2,
+                new TopicCandidate(6L, PlaceCode.BAKERY, "생일 케이크 사는 날", EmotionType.HAPPY, "지유 생일이라 기쁜 날", "감정 공감", 1, true),
+                new FallbackContentLoader(mapper).loadFromClasspath(PlaceCode.BAKERY),
+                false,
+                null
+        );
+
+        // 전환 예고 카드 사전 준비
+        PrepareVideoLetterResponse prep = bundle.cache().prepareSession(
+                77L,
+                new PrepareVideoLetterRequest(null, null, "하늘", null, null, null, null, null, null)
+        );
+        assertThat(prep.preparedFromDialogueCache()).isTrue();
+        assertThat(prep.greetingText()).contains("하늘").contains("지유").contains("생일 케이크 사는 날");
+        assertThat(prep.timings().vadSilenceEndMs()).isEqualTo(3500);
+
+        // Case B: 표정 X + 음성 O (1차 시도)
+        VideoLetterEvaluateResponse caseB = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                77L, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.NEUTRAL, 0.71, 74.0, false, ExpressionCue.RAISE_MOUTH_CORNERS, null,
+                "생일 축하해!", null, null, null, true, 0.71, 15.0
+        ), null);
+
+        assertThat(caseB.isSuccess()).isFalse();
+        assertThat(caseB.failureReason()).isEqualTo(VideoLetterFailureReason.EXPRESSION_MISMATCH);
+        assertThat(caseB.feedbackAudios()).extracting(FeedbackAudioClip::kind)
+                .containsExactly("SPEECH_OK_PREFIX", "EXPRESSION_COACHING");
+        assertThat(caseB.expressionWrongCount()).isEqualTo(1);
+        assertThat(caseB.speechWrongCount()).isEqualTo(0);
+
+        // Case C: 표정 O + 음성 X (2차 시도 -> 모범 답안 제시!)
+        VideoLetterEvaluateResponse caseC = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                77L, 2, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.88, 82.0, true, ExpressionCue.NONE, null,
+                "오늘 급식 반찬 뭐야", null, null, null, true, 0.88, 70.0
+        ), null);
+
+        assertThat(caseC.isSuccess()).isFalse();
+        assertThat(caseC.isExpressionOk()).isTrue();
+        assertThat(caseC.isSpeechOk()).isFalse();
+        assertThat(caseC.failureReason()).isEqualTo(VideoLetterFailureReason.SPEECH_MISMATCH);
+        assertThat(caseC.showModelAnswer()).isTrue();
+        assertThat(caseC.feedbackAudios()).extracting(FeedbackAudioClip::kind)
+                .containsExactly("EXPRESSION_OK_PREFIX", "SCENARIO_SPEECH_HINT");
+        assertThat(caseC.expressionWrongCount()).isEqualTo(1);
+        assertThat(caseC.speechWrongCount()).isEqualTo(1);
+        assertThat(caseC.totalWrongCount()).isEqualTo(2);
+
+        // Case A: 표정 O + 음성 O (3차 따라 하기 -> 성공 & 종료 애니메이션)
+        VideoLetterEvaluateResponse caseA = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                77L, 3, true, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.93, 91.0, true, ExpressionCue.NONE, null,
+                "생일 축하해!", null, null, null, true, 0.93, 85.0
+        ), null);
+
+        assertThat(caseA.isSuccess()).isTrue();
+        assertThat(caseA.playEndingAnimation()).isTrue();
+        assertThat(caseA.failureReason()).isEqualTo(VideoLetterFailureReason.NONE);
+        assertThat(caseA.feedbackAudios()).extracting(FeedbackAudioClip::kind)
+                .containsExactly("SCENARIO_SUCCESS");
+        assertThat(caseA.attemptLogs()).hasSize(3);
+        assertThat(caseA.totalWrongCount()).isEqualTo(2);
+        verifyNoInteractions(evalModel);
+    }
+
+    @Test
+    void caseDCombinesExpressionCueAndNonSpoilerRetryOnAttempt1ThenScenarioHintOnAttempt2() {
+        ChatModel evalModel = mock(ChatModel.class);
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+        when(ttsClient.synthesizeFriendlyFeedback(anyString()))
+                .thenReturn(Optional.of("MOCK_MP3".getBytes(StandardCharsets.UTF_8)));
+
+        TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
+        String defaultAngryModelSpeech = CoachingAudioCache.defaultModelSpeech(EmotionType.ANGRY);
+
+        VideoLetterEvaluateResponse attempt1 = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                88L, 1, false, "민수", PlaceCode.PLAYGROUND, 2, EmotionType.ANGRY,
+                "미끄럼틀 새치기", "친구가 새치기함", "함께 화내주기",
+                EmotionType.NEUTRAL, 0.65, 70.0, false, ExpressionCue.FURROW_BROWS, null,
+                "아무 말이나 해보자", null, null, null, true, 0.65, 10.0
+        ), null);
+
+        assertThat(attempt1.failureReason()).isEqualTo(VideoLetterFailureReason.BOTH_MISMATCH);
+        assertThat(attempt1.showModelAnswer()).isFalse();
+        assertThat(attempt1.modelAnswerSpeech()).isNull();
+        assertThat(attempt1.npcReaction()).doesNotContain(defaultAngryModelSpeech);
+        assertThat(attempt1.feedbackAudios()).extracting(FeedbackAudioClip::kind)
+                .containsExactly("EXPRESSION_COACHING", "SPEECH_RETRY_NUDGE");
+        assertThat(attempt1.feedbackAudios().get(1).text()).doesNotContain(defaultAngryModelSpeech);
+        assertThat(attempt1.expressionWrongCount()).isEqualTo(1);
+        assertThat(attempt1.speechWrongCount()).isEqualTo(1);
+
+        VideoLetterEvaluateResponse attempt2 = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                88L, 2, false, "민수", PlaceCode.PLAYGROUND, 2, EmotionType.ANGRY,
+                "미끄럼틀 새치기", "친구가 새치기함", "함께 화내주기",
+                EmotionType.NEUTRAL, 0.62, 68.0, false, ExpressionCue.FURROW_BROWS, null,
+                "점심 뭐 먹지", null, null, null, true, 0.62, 12.0
+        ), null);
+
+        assertThat(attempt2.failureReason()).isEqualTo(VideoLetterFailureReason.BOTH_MISMATCH);
+        assertThat(attempt2.showModelAnswer()).isTrue();
+        assertThat(attempt2.modelAnswerSpeech()).isEqualTo(defaultAngryModelSpeech);
+        assertThat(attempt2.feedbackAudios()).extracting(FeedbackAudioClip::kind)
+                .containsExactly("EXPRESSION_COACHING", "SCENARIO_SPEECH_HINT");
+        assertThat(attempt2.feedbackAudios().get(1).text()).contains(defaultAngryModelSpeech);
+    }
+
+    @Test
+    void evaluatesTier2LlmSpeechAndHandlesBlankSttResultAsNoResponse() {
+        ChatModel evalModel = mock(ChatModel.class);
+        when(evalModel.chat(any(ChatMessage[].class)))
+                .thenReturn(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("{\"isSpeechOk\":true,\"npcReaction\":\"정말 다정하게 말해 줬구나!\"}"))
+                        .build());
+
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        when(sttClient.transcribe(any(), any(), any(), any())).thenReturn("");
+        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+
+        TestBundle liveLikeBundle = createBundle("dummy-key", false, evalModel, sttClient, ttsClient);
+
+        VideoLetterEvaluateResponse llmPass = liveLikeBundle.service().evaluate(new VideoLetterEvaluateRequest(
+                90L, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.90, 80.0, true, ExpressionCue.NONE, null,
+                "오늘 딸기 크림 진짜 달콤해 보여", null, null, null, false, 0.90, 80.0
+        ), null);
+
+        assertThat(llmPass.evalTier()).isEqualTo("LLM");
+        assertThat(llmPass.isSuccess()).isTrue();
+        assertThat(llmPass.npcReaction()).isEqualTo("정말 다정하게 말해 줬구나!");
+
+        VideoLetterEvaluateResponse blankStt = liveLikeBundle.service().evaluate(new VideoLetterEvaluateRequest(
+                91L, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.90, 80.0, true, ExpressionCue.NONE, null,
+                null, null, "speech.webm", "audio/webm", false, 0.90, 80.0
+        ), "AUDIO".getBytes(StandardCharsets.UTF_8));
+
+        assertThat(blankStt.exceptionType()).isEqualTo(ExceptionType.NO_RESPONSE);
+        assertThat(blankStt.isSpeechOk()).isNull();
+    }
+}

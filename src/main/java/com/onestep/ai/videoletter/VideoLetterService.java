@@ -1,0 +1,502 @@
+package com.onestep.ai.videoletter;
+
+import com.onestep.ai.client.AiExecutionResult;
+import com.onestep.ai.client.AiResilientExecutor;
+import com.onestep.ai.common.model.EmotionType;
+import com.onestep.ai.common.model.ExceptionType;
+import com.onestep.ai.config.GmsAiProperties;
+import com.onestep.ai.safety.SafetyCheckResult;
+import com.onestep.ai.safety.SafetyGuardService;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+
+/**
+ * 영상편지 통합 판정 서비스 (방식 ① + 0ms 캐시 음성 코칭 + 2계층 하이브리드 발화 판정 + 오답 이력 누적).
+ */
+@Service
+public class VideoLetterService {
+
+    private static final Map<EmotionType, List<String>> EMPATHY_KEYWORDS = Map.of(
+            EmotionType.HAPPY, List.of("축하", "기뻐", "기쁘", "좋겠", "멋지", "최고", "행복", "신나", "재밌", "즐거"),
+            EmotionType.SAD, List.of("괜찮", "속상", "힘내", "위로", "슬퍼", "슬프", "아쉽", "안아", "같이"),
+            EmotionType.ANGRY, List.of("속상", "차례", "지켜", "먼저", "화났", "화나", "사과", "줄서", "기다리"),
+            EmotionType.SURPRISED, List.of("놀랐", "놀라", "괜찮", "깜짝", "우와", "대박", "신기"),
+            EmotionType.NEUTRAL, List.of("쉬고", "천천히", "기다", "다음", "잠깐", "물", "쉬자", "괜찮")
+    );
+
+    private final GmsAiProperties properties;
+    private final ChatModel evalModel;
+    private final AiResilientExecutor resilientExecutor;
+    private final WhisperSttClient whisperSttClient;
+    private final CoachingAudioCache coachingAudioCache;
+    private final VideoLetterSessionTracker sessionTracker;
+    private final SafetyGuardService safetyGuardService;
+    private final VideoLetterPromptBuilder promptBuilder;
+    private final VideoLetterResponseParser responseParser;
+
+    public VideoLetterService(
+            GmsAiProperties properties,
+            @Qualifier("evalModel") ChatModel evalModel,
+            AiResilientExecutor resilientExecutor,
+            WhisperSttClient whisperSttClient,
+            CoachingAudioCache coachingAudioCache,
+            VideoLetterSessionTracker sessionTracker,
+            SafetyGuardService safetyGuardService,
+            VideoLetterPromptBuilder promptBuilder,
+            VideoLetterResponseParser responseParser
+    ) {
+        this.properties = properties;
+        this.evalModel = evalModel;
+        this.resilientExecutor = resilientExecutor;
+        this.whisperSttClient = whisperSttClient;
+        this.coachingAudioCache = coachingAudioCache;
+        this.sessionTracker = sessionTracker;
+        this.safetyGuardService = safetyGuardService;
+        this.promptBuilder = promptBuilder;
+        this.responseParser = responseParser;
+    }
+
+    public VideoLetterEvaluateResponse evaluate(VideoLetterEvaluateRequest request, byte[] uploadedAudioBytes) {
+        long startNanos = System.nanoTime();
+        VideoLetterEvaluateRequest req = request != null
+                ? request
+                : new VideoLetterEvaluateRequest(
+                null, 1, false, null, null, 2, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, true
+        );
+
+        CoachingAudioCache.ScenarioAudioBundle scenario =
+                coachingAudioCache.getOrBuildFallbackBundle(req.sessionId(), req);
+        String topicTitle = scenario.topicTitle();
+        Double clampedConfidence = clampConfidence(req.confidence());
+        Double clampedPeakConfidence = clampConfidence(req.peakConfidence() != null ? req.peakConfidence() : req.confidence());
+        Double clampedTargetMatchRatio = clampPercent(req.targetMatchRatio());
+        Double clampedEyeContact = clampPercent(req.eyeContactRatio());
+        Double clampedFacePresence = clampPercent(req.facePresenceRatio());
+
+        // 1) NO_FACE / NO_RESPONSE 예외 선처리 (F1329) — ERD v5 규약에 맞춰 미판정 항목은 null 유지
+        if (req.exceptionType() == ExceptionType.NO_FACE) {
+            return buildAndRecordExceptionResponse(
+                    req, topicTitle, scenario.modelAnswerSpeech(),
+                    clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
+                    ExceptionType.NO_FACE, VideoLetterFailureReason.NO_FACE, null,
+                    "얼굴이 화면에 잘 안 보여! 화면 가운데로 조금만 와서 다시 해 볼까?",
+                    ExpressionCue.FACE_NOT_VISIBLE.koreanHint(),
+                    startNanos
+            );
+        }
+        if (req.exceptionType() == ExceptionType.NO_RESPONSE) {
+            Boolean noRespExprOk = (req.detectedEmotion() != null || req.isExpressionOk() != null)
+                    ? resolveExpressionOk(req)
+                    : null;
+            String noRespMsg = Boolean.TRUE.equals(req.lowVolumeDetected())
+                    ? "목소리가 조금 작아서 잘 안 들렸어. 조금만 더 크게 말해 줄래?"
+                    : "아직 목소리가 들리지 않았어. 편하게 한 문장만 말해 줄래?";
+            return buildAndRecordExceptionResponse(
+                    req, topicTitle, scenario.modelAnswerSpeech(),
+                    clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
+                    ExceptionType.NO_RESPONSE, VideoLetterFailureReason.NO_RESPONSE,
+                    noRespExprOk,
+                    noRespMsg,
+                    null,
+                    startNanos
+            );
+        }
+
+        // 2) 음성 텍스트 확보 (직접 텍스트 우선, 없으면 whisper-1 인메모리 STT)
+        String speechText = resolveSpeechText(req, uploadedAudioBytes);
+        if (speechText.isBlank()) {
+            Boolean emptySpeechExprOk = (req.detectedEmotion() != null || req.isExpressionOk() != null)
+                    ? resolveExpressionOk(req)
+                    : null;
+            String emptyMsg = Boolean.TRUE.equals(req.lowVolumeDetected())
+                    ? "목소리가 조금 작아서 잘 안 들렸어. 조금만 더 크게 말해 줄래?"
+                    : "목소리가 작아서 잘 안 들렸어. 조금 더 가까이에서 말해 줄래?";
+            return buildAndRecordExceptionResponse(
+                    req, topicTitle, scenario.modelAnswerSpeech(),
+                    clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
+                    ExceptionType.NO_RESPONSE, VideoLetterFailureReason.NO_RESPONSE,
+                    emptySpeechExprOk,
+                    emptyMsg,
+                    null,
+                    startNanos
+            );
+        }
+
+        int wordCount = countWords(speechText);
+
+        // 3) 위험 발화 사전 차단 (F1330) — 차단 시 LLM/TTS 미호출
+        SafetyCheckResult safety = safetyGuardService.checkText(speechText);
+        if (safety.blocked()) {
+            boolean exprOk = resolveExpressionOk(req);
+            VideoLetterAttemptRecord blockedRecord = new VideoLetterAttemptRecord(
+                    req.attemptNo(), req.isGuided(), topicTitle, req.targetEmotion(), req.detectedEmotion(),
+                    clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, speechText,
+                    exprOk, false, false, VideoLetterFailureReason.SAFETY_BLOCKED, null, true,
+                    exprOk ? ExpressionCue.NONE : req.expressionCue(),
+                    req.speechStartLatencyMs(), req.speechDurationMs(), req.targetMatchedDurationMs(),
+                    clampedFacePresence, req.lowVolumeDetected(), wordCount
+            );
+            VideoLetterSessionTracker.SessionAttemptSummary summary =
+                    sessionTracker.recordAttempt(req.sessionId(), blockedRecord);
+
+            return new VideoLetterEvaluateResponse(
+                    req.attemptNo(), req.isGuided(), req.targetEmotion(), req.detectedEmotion(),
+                    clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact,
+                    speechText, exprOk, false, false,
+                    VideoLetterFailureReason.SAFETY_BLOCKED, null, true, safety.category(),
+                    safety.stabilizingMessage(), safety.stabilizingMessage(), null,
+                    null, null, List.of(), false, false, null, null, "SAFETY",
+                    summary.totalWrongCount(), summary.expressionWrongCount(), summary.speechWrongCount(),
+                    summary.attemptLogs(), false, elapsedMs(startNanos)
+            );
+        }
+
+        // 4) 표정 판정 + 2계층 하이브리드 공감 발화 판정
+        boolean expressionOk = resolveExpressionOk(req);
+        ExpressionCue cue = expressionOk
+                ? ExpressionCue.NONE
+                : (req.expressionCue() != null && req.expressionCue() != ExpressionCue.NONE
+                ? req.expressionCue()
+                : ExpressionCue.defaultForEmotion(req.targetEmotion()));
+
+        Optional<Boolean> ruleSpeechOk = evaluateRuleBasedSpeech(
+                req.targetEmotion(), speechText, scenario.modelAnswerSpeech(), req.isGuided()
+        );
+
+        boolean speechOk;
+        String npcReaction;
+        String evalTier;
+        boolean isFallback = false;
+        long evalElapsedMs = 0L;
+
+        boolean revealModelAnswer = req.attemptNo() >= 2;
+        if (ruleSpeechOk.isPresent()) {
+            speechOk = ruleSpeechOk.get();
+            evalTier = "RULE";
+            npcReaction = buildReactionText(expressionOk, speechOk, scenario, cue, revealModelAnswer);
+        } else if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
+            // Mock 모드에서는 명확한 공감 키워드가 없는 엉뚱한 발화를 false로 판별하여 표정O+음성X 테스트 가능
+            speechOk = false;
+            evalTier = "RULE";
+            npcReaction = buildReactionText(expressionOk, false, scenario, cue, revealModelAnswer);
+        } else {
+            String systemPrompt = promptBuilder.buildSystemPrompt();
+            String userPrompt = promptBuilder.buildUserPrompt(req, expressionOk, cue, speechText);
+            AiExecutionResult<VideoLetterResponseParser.ParsedEval> execResult = resilientExecutor.execute(
+                    () -> callAndParse(systemPrompt, userPrompt),
+                    Objects::nonNull,
+                    () -> new VideoLetterResponseParser.ParsedEval(
+                            false,
+                            buildReactionText(expressionOk, false, scenario, cue, revealModelAnswer)
+                    )
+            );
+            speechOk = execResult.data().isSpeechOk();
+            npcReaction = execResult.data().npcReaction();
+            evalTier = execResult.fallback() ? "FALLBACK" : "LLM";
+            isFallback = execResult.fallback();
+            evalElapsedMs = execResult.elapsedMs();
+        }
+
+        boolean isSuccess = expressionOk && speechOk;
+        VideoLetterFailureReason failureReason = resolveFailureReason(expressionOk, speechOk);
+        boolean showModelAnswer = !isSuccess && req.attemptNo() == 2;
+        String coachingText = expressionOk ? null : cue.koreanHint();
+        String modelExprGuide = showModelAnswer
+                ? ExpressionCue.defaultForEmotion(req.targetEmotion()).koreanHint()
+                : null;
+        String modelSpeech = showModelAnswer ? scenario.modelAnswerSpeech() : null;
+
+        // 5) 표정 x 음성 4가지 결과별 0ms 캐시 음성 코칭 조립
+        List<FeedbackAudioClip> feedbackAudios = buildFeedbackAudios(
+                isSuccess, expressionOk, speechOk, cue, scenario, req.includeTtsAudio(), revealModelAnswer
+        );
+        String primaryAudioBase64 = feedbackAudios.stream()
+                .map(FeedbackAudioClip::audioBase64)
+                .filter(b -> b != null && !b.isBlank())
+                .findFirst()
+                .orElse(null);
+
+        // 6) 상세 오답·수행 이력 누적 기록
+        VideoLetterAttemptRecord attemptRecord = new VideoLetterAttemptRecord(
+                req.attemptNo(), req.isGuided(), topicTitle, req.targetEmotion(), req.detectedEmotion(),
+                clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, speechText,
+                expressionOk, speechOk, isSuccess, failureReason, null, false,
+                cue, req.speechStartLatencyMs(), req.speechDurationMs(), req.targetMatchedDurationMs(),
+                clampedFacePresence, req.lowVolumeDetected(), wordCount
+        );
+        VideoLetterSessionTracker.SessionAttemptSummary summary =
+                sessionTracker.recordAttempt(req.sessionId(), attemptRecord);
+
+        return new VideoLetterEvaluateResponse(
+                req.attemptNo(),
+                req.isGuided(),
+                req.targetEmotion(),
+                req.detectedEmotion(),
+                clampedConfidence,
+                clampedPeakConfidence,
+                clampedTargetMatchRatio,
+                clampedEyeContact,
+                speechText,
+                expressionOk,
+                speechOk,
+                isSuccess,
+                failureReason,
+                null,
+                false,
+                null,
+                null,
+                npcReaction,
+                coachingText,
+                primaryAudioBase64,
+                primaryAudioBase64 != null ? "audio/mpeg" : null,
+                feedbackAudios,
+                isSuccess,
+                showModelAnswer,
+                modelExprGuide,
+                modelSpeech,
+                evalTier,
+                summary.totalWrongCount(),
+                summary.expressionWrongCount(),
+                summary.speechWrongCount(),
+                summary.attemptLogs(),
+                isFallback,
+                Math.max(evalElapsedMs, elapsedMs(startNanos))
+        );
+    }
+
+    private List<FeedbackAudioClip> buildFeedbackAudios(
+            boolean isSuccess,
+            boolean expressionOk,
+            boolean speechOk,
+            ExpressionCue cue,
+            CoachingAudioCache.ScenarioAudioBundle scenario,
+            Boolean includeTts,
+            boolean revealModelAnswer
+    ) {
+        boolean synthesize = Boolean.TRUE.equals(includeTts);
+        if (isSuccess) {
+            FeedbackAudioClip successClip = ensureClipAudio(scenario.successClip(), synthesize);
+            return List.of(successClip);
+        }
+
+        List<FeedbackAudioClip> clips = new ArrayList<>(2);
+        if (!expressionOk && speechOk) {
+            // ② 표정 X + 음성 O: [말 칭찬] + [부위별 표정 보정 캐시]
+            clips.add(coachingAudioCache.getSpeechOkPrefix(synthesize));
+            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize));
+        } else if (expressionOk) {
+            // ③ 표정 O + 음성 X: 1차 비스포일러 재도전 힌트 / 2차+ 모범 발화 힌트
+            clips.add(coachingAudioCache.getExpressionOkPrefix(synthesize));
+            clips.add(resolveSpeechFeedbackClip(scenario, synthesize, revealModelAnswer));
+        } else {
+            // ④ 표정 X + 음성 X: [부위별 표정 보정] + [1차 비스포일러 또는 2차+ 모범 발화 힌트]
+            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize));
+            clips.add(resolveSpeechFeedbackClip(scenario, synthesize, revealModelAnswer));
+        }
+        return List.copyOf(clips);
+    }
+
+    private FeedbackAudioClip resolveSpeechFeedbackClip(
+            CoachingAudioCache.ScenarioAudioBundle scenario,
+            boolean synthesize,
+            boolean revealModelAnswer
+    ) {
+        if (revealModelAnswer) {
+            return ensureClipAudio(scenario.speechHintClip(), synthesize);
+        }
+        return coachingAudioCache.getSpeechRetryNudgeClip(scenario.targetEmotion(), synthesize);
+    }
+
+    private FeedbackAudioClip ensureClipAudio(FeedbackAudioClip clip, boolean synthesize) {
+        if (!synthesize || clip.audioBase64() != null) {
+            return clip;
+        }
+        return coachingAudioCache.synthesizeClip(clip.kind(), clip.text(), true);
+    }
+
+    private VideoLetterEvaluateResponse buildAndRecordExceptionResponse(
+            VideoLetterEvaluateRequest req,
+            String topicTitle,
+            String modelSpeech,
+            Double clampedConfidence,
+            Double clampedPeakConfidence,
+            Double clampedTargetMatchRatio,
+            Double clampedEyeContact,
+            Double clampedFacePresence,
+            ExceptionType exceptionType,
+            VideoLetterFailureReason failureReason,
+            Boolean expressionOk,
+            String npcReaction,
+            String coachingText,
+            long startNanos
+    ) {
+        VideoLetterAttemptRecord record = new VideoLetterAttemptRecord(
+                req.attemptNo(), req.isGuided(), topicTitle, req.targetEmotion(), req.detectedEmotion(),
+                clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, req.speechText(),
+                expressionOk, null, false, failureReason, exceptionType, false,
+                exceptionType == ExceptionType.NO_FACE ? ExpressionCue.FACE_NOT_VISIBLE : req.expressionCue(),
+                req.speechStartLatencyMs(), req.speechDurationMs(), req.targetMatchedDurationMs(),
+                clampedFacePresence, req.lowVolumeDetected(), countWords(req.speechText())
+        );
+        VideoLetterSessionTracker.SessionAttemptSummary summary =
+                sessionTracker.recordAttempt(req.sessionId(), record);
+
+        boolean showModel = (exceptionType == ExceptionType.NO_RESPONSE) || (req.attemptNo() == 2);
+        return new VideoLetterEvaluateResponse(
+                req.attemptNo(), req.isGuided(), req.targetEmotion(), req.detectedEmotion(),
+                clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact,
+                req.speechText(), expressionOk, null, false,
+                failureReason, exceptionType, false, null, null, npcReaction, coachingText,
+                null, null, List.of(), false, showModel,
+                showModel ? ExpressionCue.defaultForEmotion(req.targetEmotion()).koreanHint() : null,
+                showModel ? modelSpeech : null,
+                "EXCEPTION",
+                summary.totalWrongCount(), summary.expressionWrongCount(), summary.speechWrongCount(),
+                summary.attemptLogs(), false, elapsedMs(startNanos)
+        );
+    }
+
+    private VideoLetterResponseParser.ParsedEval callAndParse(String systemPrompt, String userPrompt) {
+        String raw = evalModel
+                .chat(SystemMessage.from(systemPrompt), UserMessage.from(userPrompt))
+                .aiMessage()
+                .text();
+        return responseParser.parse(raw)
+                .orElseThrow(() -> new IllegalStateException("영상편지 판정 JSON 검증 실패"));
+    }
+
+    private String resolveSpeechText(VideoLetterEvaluateRequest req, byte[] uploadedAudioBytes) {
+        if (req.speechText() != null && !req.speechText().isBlank()) {
+            return req.speechText().trim();
+        }
+        byte[] bytes = uploadedAudioBytes;
+        if ((bytes == null || bytes.length == 0) && req.audioBase64() != null && !req.audioBase64().isBlank()) {
+            try {
+                bytes = Base64.getDecoder().decode(req.audioBase64().trim());
+            } catch (IllegalArgumentException ignored) {
+                bytes = null;
+            }
+        }
+        if (bytes == null || bytes.length == 0) {
+            return "";
+        }
+        String hint = (req.topicTitle() != null ? req.topicTitle() : "")
+                + (req.targetSkill() != null ? ", " + req.targetSkill() : "");
+        return whisperSttClient.transcribe(bytes, req.audioFilename(), req.audioMimeType(), hint);
+    }
+
+    static Optional<Boolean> evaluateRuleBasedSpeech(
+            EmotionType targetEmotion,
+            String speechText,
+            String modelSpeech,
+            boolean isGuided
+    ) {
+        if (speechText == null || speechText.isBlank()) {
+            return Optional.of(false);
+        }
+        String compact = speechText.toLowerCase(Locale.ROOT).replaceAll("[^\\p{IsHangul}\\p{IsAlphabetic}\\p{IsDigit}]", "");
+        if (compact.length() < 2) {
+            return Optional.of(false);
+        }
+
+        List<String> keywords = EMPATHY_KEYWORDS.getOrDefault(targetEmotion, List.of());
+        for (String kw : keywords) {
+            if (compact.contains(kw)) {
+                return Optional.of(true);
+            }
+        }
+        if (isGuided && modelSpeech != null && !modelSpeech.isBlank()) {
+            for (String token : modelSpeech.split("\\s+")) {
+                String cleanToken = token.replaceAll("[^\\p{IsHangul}]", "");
+                if (cleanToken.length() >= 2 && compact.contains(cleanToken)) {
+                    return Optional.of(true);
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static boolean resolveExpressionOk(VideoLetterEvaluateRequest req) {
+        if (req.isExpressionOk() != null) {
+            return req.isExpressionOk();
+        }
+        Double conf = req.peakConfidence() != null ? req.peakConfidence() : req.confidence();
+        if (req.detectedEmotion() != null && req.detectedEmotion() == req.targetEmotion()) {
+            return conf == null || conf >= 0.55;
+        }
+        return false;
+    }
+
+    private static VideoLetterFailureReason resolveFailureReason(boolean expressionOk, boolean speechOk) {
+        if (expressionOk && speechOk) {
+            return VideoLetterFailureReason.NONE;
+        }
+        if (!expressionOk && speechOk) {
+            return VideoLetterFailureReason.EXPRESSION_MISMATCH;
+        }
+        if (expressionOk) {
+            return VideoLetterFailureReason.SPEECH_MISMATCH;
+        }
+        return VideoLetterFailureReason.BOTH_MISMATCH;
+    }
+
+    private static String buildReactionText(
+            boolean expressionOk,
+            boolean speechOk,
+            CoachingAudioCache.ScenarioAudioBundle scenario,
+            ExpressionCue cue,
+            boolean revealModelAnswer
+    ) {
+        if (expressionOk && speechOk) {
+            return scenario.successText();
+        }
+        if (!expressionOk && speechOk) {
+            return "말은 정말 다정하게 잘해 줬어! " + cue.koreanHint();
+        }
+        String speechGuide = revealModelAnswer
+                ? scenario.speechHintText()
+                : CoachingAudioCache.speechRetryNudgeText(scenario.targetEmotion());
+        if (expressionOk) {
+            return "표정은 정말 멋지게 잘 지었어! " + speechGuide;
+        }
+        return cue.koreanHint() + " 그리고 " + speechGuide;
+    }
+
+    private static Double clampConfidence(Double value) {
+        if (value == null || !Double.isFinite(value)) {
+            return null;
+        }
+        double clamped = Math.max(0.0, Math.min(1.0, value));
+        return Math.round(clamped * 1000.0) / 1000.0;
+    }
+
+    private static Double clampPercent(Double value) {
+        if (value == null || !Double.isFinite(value)) {
+            return null;
+        }
+        double clamped = Math.max(0.0, Math.min(100.0, value));
+        return Math.round(clamped * 100.0) / 100.0;
+    }
+
+    private static int countWords(String text) {
+        if (text == null || text.isBlank()) {
+            return 0;
+        }
+        return text.trim().split("\\s+").length;
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+    }
+}

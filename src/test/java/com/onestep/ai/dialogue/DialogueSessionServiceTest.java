@@ -33,7 +33,7 @@ class DialogueSessionServiceTest {
 
     private DialogueSessionService createService(boolean mockEnabled, String apiKey, ChatModel chatModel, SessionDraftCache cache) {
         GmsAiProperties props = new GmsAiProperties(
-                apiKey, null, null, null, null, null, null, null, 2, mockEnabled, false
+                apiKey, null, null, null, null, null, null, null, 2, 45, mockEnabled, false
         );
         JsonMapper jsonMapper = JsonMapper.builder().build();
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -75,6 +75,10 @@ class DialogueSessionServiceTest {
                 List.of(), null
         ));
 
+        assertThat(draftResp.recommendedTimings().commLevel()).isEqualTo(2);
+        assertThat(draftResp.recommendedTimings().dialogueTransitionDelayMs()).isEqualTo(4500);
+        assertThat(draftResp.recommendedTimings().vadSilenceEndMs()).isEqualTo(3500);
+
         // 1) '잘 모르겠어' 1차: hint 즉시 제공 + highlight=false
         RefineTurnResponse unknownFirst = service.refineOnWrongOrUnknown(
                 101L, new RefineTurnRequest(1, 3, "잘 모르겠어", true, 1, null)
@@ -108,6 +112,7 @@ class DialogueSessionServiceTest {
 
         NextTurnResponse nextResp = service.nextTurn(101L, new NextTurnRequest(1, 1, null));
         assertThat(nextResp.refinedApplied()).isTrue();
+        assertThat(nextResp.recommendedTransitionDelayMs()).isEqualTo(4500);
         assertThat(nextResp.nextTurn().turnNo()).isEqualTo(2);
         assertThat(nextResp.nextTurn().npcLine()).contains("천천히 잘 따라왔어!");
     }
@@ -138,13 +143,48 @@ class DialogueSessionServiceTest {
     }
 
     @Test
-    void returnsFallbackNextTurnWhenSessionCacheMisses() {
+    void returnsFallbackNextTurnWhenSessionCacheMissesPreservingPlace() {
         DialogueSessionService service = createService(true, "", mock(ChatModel.class), new SessionDraftCache());
 
-        NextTurnResponse missed = service.nextTurn(999_999L, new NextTurnRequest(1, 1, null));
+        NextTurnResponse missed = service.nextTurn(999_999L, new NextTurnRequest(1, 1, null, PlaceCode.BAKERY));
 
         assertThat(missed.isFallback()).isTrue();
         assertThat(missed.refinedApplied()).isFalse();
         assertThat(missed.nextTurn().turnNo()).isEqualTo(2);
+        assertThat(missed.nextTurn().npcLine()).contains("생일");
+    }
+
+    @Test
+    void discardsOversizedAsyncRefinedLineBeyondCommLevelLimit() throws Exception {
+        ChatModel oversizedRefiner = mock(ChatModel.class);
+        String over55 = "아".repeat(70);
+        when(oversizedRefiner.chat(anyString())).thenReturn("{\"npcLine\":\"" + over55 + "\"}");
+        when(oversizedRefiner.chat(any(ChatMessage[].class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("""
+                        {
+                          "turns":[
+                            {"line":"안녕! 나 지금 기분이 어때?","hint":"입을 봐!","ok":{"t":"기뻐","e":"😄","r":"응!"},"no":{"t":"슬퍼","e":"😢","r":"아니야~"}},
+                            {"line":"오늘 그네를 탔어. 왜 기쁠까?","hint":"그네!","ok":{"t":"그네 타서","e":"🛝","r":"응!"},"no":{"t":"졸려서","e":"😴","r":"아니야~"}},
+                            {"line":"나한테 어떤 말을 해줄래?","hint":"축하하자","ok":{"t":"멋지다","e":"👏","r":"고마워!"},"no":{"t":"갈래","e":"🏠","r":"같이 놀자"}}
+                          ],
+                          "closingLine":"영상편지 해볼까?"
+                        }
+                        """)).build());
+
+        SessionDraftCache cache = new SessionDraftCache();
+        DialogueSessionService service = createService(false, "dummy-key", oversizedRefiner, cache);
+
+        service.createDraft(new CreateDraftRequest(
+                303L, PlaceCode.PLAYGROUND, "민수", null, null, List.of(),
+                new ChildProfileContext(1L, "하늘", 7, 1, "그네", null, null, List.of(), List.of(), "SUNNY", 20.0),
+                List.of(), null
+        ));
+
+        service.refineOnWrongOrUnknown(303L, new RefineTurnRequest(1, 3, "잘 모르겠어", true, 1, null));
+        Thread.sleep(150);
+
+        NextTurnResponse nextResp = service.nextTurn(303L, new NextTurnRequest(1, 1, null));
+        assertThat(nextResp.refinedApplied()).isFalse();
+        assertThat(nextResp.nextTurn().npcLine()).isEqualTo("오늘 그네를 탔어. 왜 기쁠까?");
     }
 }

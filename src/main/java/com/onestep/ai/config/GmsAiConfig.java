@@ -7,12 +7,12 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import java.time.Duration;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -25,22 +25,22 @@ public class GmsAiConfig {
 
     @Bean(name = "chatDialogueModel")
     public ChatModel chatDialogueModel(GmsAiProperties props) {
-        return buildChatModel("chatDialogueModel", props.chatModel(), props, true);
+        return buildChatModel("chatDialogueModel", props.chatModel(), props, true, props.timeoutSeconds());
     }
 
     @Bean(name = "fastRefineModel")
     public ChatModel fastRefineModel(GmsAiProperties props) {
-        return buildChatModel("fastRefineModel", props.fastModel(), props, false);
+        return buildChatModel("fastRefineModel", props.fastModel(), props, false, props.timeoutSeconds());
     }
 
     @Bean(name = "evalModel")
     public ChatModel evalModel(GmsAiProperties props) {
-        return buildChatModel("evalModel", props.evalModel(), props, false);
+        return buildChatModel("evalModel", props.evalModel(), props, true, props.timeoutSeconds());
     }
 
     @Bean(name = "reportModel")
     public ChatModel reportModel(GmsAiProperties props) {
-        return buildChatModel("reportModel", props.reportModel(), props, false);
+        return buildChatModel("reportModel", props.reportModel(), props, true, props.reportTimeoutSeconds());
     }
 
     @Bean(name = "gmsOpenAiRestClient")
@@ -54,28 +54,28 @@ public class GmsAiConfig {
 
     @Bean(name = "aiAsyncExecutor")
     public Executor aiAsyncExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(4);
-        executor.setMaxPoolSize(8);
-        executor.setQueueCapacity(100);
-        executor.setThreadNamePrefix("onestep-ai-async-");
-        executor.initialize();
-        return executor;
+        return Executors.newVirtualThreadPerTaskExecutor();
     }
 
-    private ChatModel buildChatModel(String beanName, String modelName, GmsAiProperties props, boolean jsonMode) {
+    private ChatModel buildChatModel(
+            String beanName,
+            String modelName,
+            GmsAiProperties props,
+            boolean jsonMode,
+            int timeoutSeconds
+    ) {
         if (props.mockEnabled() || !props.isApiKeyConfigured()) {
             log.info("[AI Init] {} -> MockChatModel 활성화 (mockEnabled={}, apiKeyConfigured={})",
                     beanName, props.mockEnabled(), props.isApiKeyConfigured());
             return new MockChatModel(modelName);
         }
         log.info("[AI Init] {} -> OpenAiChatModel(SSAFY GMS) 등록 (model={}, jsonMode={}, timeout={}s)",
-                beanName, modelName, jsonMode, props.timeoutSeconds());
+                beanName, modelName, jsonMode, timeoutSeconds);
         OpenAiChatModel.OpenAiChatModelBuilder builder = OpenAiChatModel.builder()
                 .baseUrl(props.baseUrl())
                 .apiKey(props.apiKey())
                 .modelName(modelName)
-                .timeout(Duration.ofSeconds(props.timeoutSeconds()))
+                .timeout(Duration.ofSeconds(timeoutSeconds))
                 // NF1308 10초 제한 초과 방지를 위해 HTTP 클라이언트 자동 재시도는 0으로 두고 AiResilientExecutor가 제어한다.
                 .maxRetries(0)
                 .logRequests(props.logRequests())

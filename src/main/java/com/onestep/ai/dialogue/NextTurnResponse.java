@@ -4,13 +4,15 @@ import com.onestep.ai.fallback.DialogueTurn;
 
 /**
  * 정답 제출 응답 DTO.
- * FE가 약 1.5초 칭찬 연출(praiseReaction)을 보여준 뒤 추가 대기 0ms로 전환할 nextTurn을 함께 반환한다.
+ * FE가 comm_level별 recommendedTransitionDelayMs(L1 6.0s / L2 4.5s / L3 3.5s) 동안 칭찬 반응을 보여준 뒤
+ * 추가 대기 0ms로 전환할 nextTurn을 함께 반환한다.
  */
 public record NextTurnResponse(
         int completedTurnNo,
         String praiseReaction,
         DialogueTurn nextTurn,
         boolean refinedApplied,
-        boolean isFallback
+        boolean isFallback,
+        int recommendedTransitionDelayMs
 ) {
 }

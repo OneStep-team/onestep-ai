@@ -86,6 +86,7 @@
 - **비상용 Fallback 전용**: `places.default_content`는 평상시 대화에 사용하지 않으며, 외부 AI API 오류·10초 타임아웃(`NF1308`) 또는 검증 재실패(`NF1306`) 시에만 대체하는 비상용 콘텐츠입니다.
 - `places.default_content`의 JSON 스키마를 **AI 4턴 Draft JSON 스키마와 100% 동일**하게 설계합니다.
 - 덕분에 AI 호출 10초 타임아웃(`NF1308`)이나 JSON 검증 재실패(`NF1306`) 시, `places.default_content`(DB) 또는 `resources/ai/` JSON 파일을 그대로 파싱해 **동일한 `SessionDraft` 객체**에 넣고 `learning_sessions.is_fallback = true`만 표시하면 됩니다. (안건 `#7` 저장 위치가 어디로 정해져도 코드 변경 없음)
+- **`comm_level` 1~3 자동 적응 및 1문장 원칙**: 모든 기본 JSON `npcLine`은 **1문장**으로 통일하며, `FallbackContentLoader.load(..., commLevel)`은 별도 JSON이 없으면 기본 백업을 `comm_level` 1(단문 + 1~2어절)·2(기본 JSON)·3(맥락 연결 + 4~7어절)로 자동 변환해 반환합니다.
 - **4턴(`CLOSING`) 규칙**:
   - `turnNo = 4`, `turnRole = "CLOSING"`
   - 선택지는 2개 고정: `[영상편지 보내기]` (`closingChoice: "VIDEO_LETTER"`), `[종료]` (`closingChoice: "QUIT"`)
@@ -100,7 +101,7 @@
     {
       "turnNo": 1,
       "turnRole": "EMOTION",
-      "npcLine": "안녕! 나 오늘 그네 타고 진짜 신났어! 내 표정이 어때 보여?",
+      "npcLine": "나 오늘 그네를 타서 신났는데 내 표정이 어때 보여?",
       "hint": "내 입이 활짝 웃고 있어! 어떤 기분일까?",
       "choices": [
         {
@@ -135,7 +136,7 @@
     {
       "turnNo": 2,
       "turnRole": "SITUATION",
-      "npcLine": "오늘 처음으로 혼자 그네를 높이 탔거든! 그래서 내가 왜 기쁠까?",
+      "npcLine": "내가 오늘 혼자서 그네를 높이 탔는데 왜 기쁠까?",
       "hint": "아까 내가 처음 해낸 놀이가 뭐였지? '그네'가 들어간 답을 찾아봐!",
       "choices": [
         {
@@ -170,7 +171,7 @@
     {
       "turnNo": 3,
       "turnRole": "REACTION",
-      "npcLine": "정말 재미있었어! 기쁜 나한테 어떤 말을 해줄래?",
+      "npcLine": "그네를 높이 타서 기쁜 나한테 어떤 말을 해줄래?",
       "hint": "신난 친구한테는 같이 기뻐하면서 칭찬하는 말을 해주면 좋아!",
       "choices": [
         {
@@ -205,7 +206,7 @@
     {
       "turnNo": 4,
       "turnRole": "CLOSING",
-      "npcLine": "이야기 들어줘서 고마워! 이제 얼굴 보면서 같이 연습해 볼까?",
+      "npcLine": "이제 얼굴을 보면서 같이 기쁜 표정을 연습해 볼까?",
       "hint": null,
       "choices": [
         {
@@ -243,8 +244,8 @@
     {
       "turnNo": 1,
       "turnRole": "EMOTION",
-      "npcLine": "안녕! 오늘 나 정말 기분 좋은 일 있어! 내 기분이 어때 보여?",
-      "hint": "내 웃는 얼굴을 봐봐! 기분이 좋아 보이지 않니?",
+      "npcLine": "나 오늘 기분 좋은 일이 있는데 내 기분이 어때 보여?",
+      "hint": "내 입이 활짝 웃고 있어! 기뻐 보인다고 골라 봐.",
       "choices": [
         {
           "index": 1,
@@ -278,7 +279,7 @@
     {
       "turnNo": 2,
       "turnRole": "SITUATION",
-      "npcLine": "오늘 내 생일이라 케이크 사러 왔어! 그래서 내가 왜 기쁠까?",
+      "npcLine": "오늘 내 생일이라 케이크를 사러 왔는데 내가 왜 기쁠까?",
       "hint": "케이크를 사는 특별한 날이야! '생일'이 들어간 말을 골라볼까?",
       "choices": [
         {
@@ -313,7 +314,7 @@
     {
       "turnNo": 3,
       "turnRole": "REACTION",
-      "npcLine": "맛있겠지! 생일인 나에게 어떤 말을 해줄 수 있어?",
+      "npcLine": "생일이라서 기쁜 나에게 어떤 말을 해줄 수 있어?",
       "hint": "생일인 친구한테는 '축하해'라고 말해주면 정말 기뻐할 거야!",
       "choices": [
         {
@@ -348,7 +349,7 @@
     {
       "turnNo": 4,
       "turnRole": "CLOSING",
-      "npcLine": "고마워! 이제 얼굴 보면서 같이 연습해 볼까?",
+      "npcLine": "이제 화면에서 얼굴을 보면서 같이 연습해 볼까?",
       "hint": null,
       "choices": [
         {

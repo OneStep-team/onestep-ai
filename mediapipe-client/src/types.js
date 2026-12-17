@@ -1,0 +1,24 @@
+export const EMOTIONS = Object.freeze([
+  'HAPPY',
+  'SAD',
+  'ANGRY',
+  'SURPRISED',
+  'NEUTRAL'
+]);
+
+export const EXCEPTION_TYPES = Object.freeze({
+  NO_FACE: 'NO_FACE',
+  NO_RESPONSE: 'NO_RESPONSE'
+});
+
+export const EXPRESSION_CUES = Object.freeze({
+  NONE: 'NONE',
+  RAISE_MOUTH_CORNERS: 'RAISE_MOUTH_CORNERS',
+  SOFTEN_BROWS_AND_MOUTH: 'SOFTEN_BROWS_AND_MOUTH',
+  FURROW_BROWS: 'FURROW_BROWS',
+  OPEN_EYES_AND_MOUTH: 'OPEN_EYES_AND_MOUTH',
+  RELAX_FACE: 'RELAX_FACE',
+  FACE_NOT_VISIBLE: 'FACE_NOT_VISIBLE'
+});
+
+export const NPC_SIDES = Object.freeze(['LEFT', 'RIGHT', 'TOP', 'BOTTOM', 'CENTER']);

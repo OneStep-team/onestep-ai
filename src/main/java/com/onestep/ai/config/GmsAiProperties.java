@@ -17,6 +17,7 @@ public record GmsAiProperties(
         String sttModel,
         String ttsModel,
         int timeoutSeconds,
+        int reportTimeoutSeconds,
         boolean mockEnabled,
         boolean logRequests
 ) {
@@ -40,7 +41,7 @@ public record GmsAiProperties(
             fastModel = "gpt-6-luna";
         }
         if (evalModel == null || evalModel.isBlank()) {
-            evalModel = "gpt-6.1-sol";
+            evalModel = "gpt-4.1";
         }
         if (reportModel == null || reportModel.isBlank()) {
             reportModel = "gpt-6-astra";
@@ -53,6 +54,9 @@ public record GmsAiProperties(
         }
         if (timeoutSeconds <= 0) {
             timeoutSeconds = 10;
+        }
+        if (reportTimeoutSeconds <= 0) {
+            reportTimeoutSeconds = 60;
         }
     }
 
@@ -72,6 +76,7 @@ public record GmsAiProperties(
                 + ", sttModel=" + sttModel
                 + ", ttsModel=" + ttsModel
                 + ", timeoutSeconds=" + timeoutSeconds
+                + ", reportTimeoutSeconds=" + reportTimeoutSeconds
                 + ", mockEnabled=" + mockEnabled
                 + ", logRequests=" + logRequests
                 + "]";

@@ -1,8 +1,10 @@
 package com.onestep.ai.safety;
 
+import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.AlertCategory;
 import com.onestep.ai.config.GmsAiProperties;
 import dev.langchain4j.model.chat.ChatModel;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -23,7 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class SafetyGuardService {
 
     private static final Logger log = LoggerFactory.getLogger(SafetyGuardService.class);
-    private static final int LLM_CLASSIFIER_TIMEOUT_SECONDS = 3;
+    private static final int LLM_CLASSIFIER_TIMEOUT_SECONDS = 5;
 
     private final RuleBasedSafetyDetector ruleDetector;
     private final StabilizingMessageCatalog messageCatalog;
@@ -93,13 +95,14 @@ public class SafetyGuardService {
         try {
             String raw = CompletableFuture.supplyAsync(() -> fastRefineModel.chat(prompt), aiAsyncExecutor)
                     .get(LLM_CLASSIFIER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            String cleaned = stripCodeFence(raw);
+            String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(raw);
             JsonNode node = jsonMapper.readTree(cleaned);
             boolean risk = node.path("risk").asBoolean(false);
             if (!risk) {
                 return SafetyCheckResult.safe();
             }
-            AlertCategory category = AlertCategory.valueOf(node.path("category").asString("ANXIETY"));
+            // risk=true 확정 시 category 파싱 실패로 안전 통과(Fail-Open)되지 않도록 ANXIETY로 안전 폴백
+            AlertCategory category = parseAlertCategoryFailClosed(node.path("category").asString(null));
             return SafetyCheckResult.blocked(
                     category,
                     messageCatalog.get(category),
@@ -113,21 +116,18 @@ public class SafetyGuardService {
         }
     }
 
-    private static String stripCodeFence(String raw) {
-        if (raw == null) {
-            return "{}";
+    private static AlertCategory parseAlertCategoryFailClosed(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return AlertCategory.ANXIETY;
         }
-        String trimmed = raw.trim();
-        if (trimmed.startsWith("```")) {
-            int firstNewline = trimmed.indexOf('\n');
-            if (firstNewline > 0) {
-                trimmed = trimmed.substring(firstNewline + 1);
-            }
-            int lastFence = trimmed.lastIndexOf("```");
-            if (lastFence >= 0) {
-                trimmed = trimmed.substring(0, lastFence);
-            }
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if ("NONE".equals(normalized)) {
+            return AlertCategory.ANXIETY;
         }
-        return trimmed.trim();
+        try {
+            return AlertCategory.valueOf(normalized);
+        } catch (IllegalArgumentException ignored) {
+            return AlertCategory.ANXIETY;
+        }
     }
 }

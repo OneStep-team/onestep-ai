@@ -6,6 +6,10 @@ spring:
     name: onestep-ai
   config:
     import: optional:file:.env[.properties]
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 12MB
 
 ai:
   gms:
@@ -13,10 +17,11 @@ ai:
     base-url: ${GMS_OPENAI_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
     chat-model: ${AI_CHAT_MODEL:gpt-4.1}
     fast-model: ${AI_FAST_MODEL:gpt-6-luna}
-    eval-model: ${AI_EVAL_MODEL:gpt-6.1-sol}
+    eval-model: ${AI_EVAL_MODEL:gpt-4.1}
     report-model: ${AI_REPORT_MODEL:gpt-6-astra}
     stt-model: ${AI_STT_MODEL:whisper-1}
     tts-model: ${AI_TTS_MODEL:gpt-4o-mini-tts}
     timeout-seconds: ${AI_TIMEOUT_SECONDS:10}
+    report-timeout-seconds: ${AI_REPORT_TIMEOUT_SECONDS:60}
     mock-enabled: ${AI_MOCK_ENABLED:false}
     log-requests: ${AI_LOG_REQUESTS:false}

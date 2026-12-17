@@ -18,17 +18,17 @@ public class StabilizingMessageCatalog {
         EnumMap<AlertCategory, String> map = new EnumMap<>(AlertCategory.class);
         map.put(
                 AlertCategory.SELF_HARM,
-                "지금 마음이 많이 힘들구나. 잠깐 멈추고 숨을 크게 쉬어 보자. "
-                        + "옆에 있는 보호자나 믿을 수 있는 어른에게 지금 마음을 꼭 이야기해 주면 좋겠어."
+                "지금 마음이 많이 힘들구나.\n"
+                        + "잠깐 쉬고, 옆에 있는 보호자나 어른에게 꼭 이야기해 보자."
         );
         map.put(
                 AlertCategory.VIOLENCE,
-                "많이 화가 나고 속상했구나. 지금은 잠깐 멈추고 마음을 가라앉혀 보자. "
-                        + "힘든 마음은 다치지 않게 어른에게 말로 도움을 요청해도 괜찮아."
+                "많이 화가 나고 속상했구나.\n"
+                        + "잠깐 멈추고 숨을 쉬면서 어른에게 말로 도움을 요청해 보자."
         );
         map.put(
                 AlertCategory.ANXIETY,
-                "마음이 불안하고 무서웠구나. 여기는 안전한 곳이야. "
+                "많이 불안하고 무서웠구나. 여기는 안전해.\n"
                         + "천천히 숨을 쉬고, 옆에 있는 보호자에게 지금 마음을 이야기해 보자."
         );
         this.messages = Map.copyOf(map);

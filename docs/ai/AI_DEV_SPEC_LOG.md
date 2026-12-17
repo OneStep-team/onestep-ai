@@ -1,7 +1,7 @@
 # 한걸음(OneStep) AI 파트 개발·의사결정·명세 누적 기록 (`AI_DEV_SPEC_LOG`)
 
-> 최종 업데이트: 2026-12-15  
-> 상태: 5단계 완료 (WBS 4.4.3·4.4.2·4.4.7 경량 RAG + 주제 추천·요약 + 방안 D 짧은 대화 완료, `AI_CHAT_MODEL=gpt-4.1` 확정, 단위·HTTP 테스트 77/77 & 실서버 E2E 검증 통과 — 6단계 영상편지 AI 승인 대기)
+> 최종 업데이트: 2026-12-17  
+> 상태: 0~8단계 전체 완료 + `ponytail-audit` 및 교차검증 보완 4건 완료 ([AI_FUNCTIONAL_SPEC.md](file:///Users/ryuheebaek/projects/oneSetp/docs/ai/AI_FUNCTIONAL_SPEC.md) · [AI_API_SPEC.md](file:///Users/ryuheebaek/projects/oneSetp/docs/share/for-be/AI_API_SPEC.md) 완성, `Java 97/97` & `Node 7/7` PASS — FE·BE 병합 및 현장 웹캠/Network 최종 확인 대기)
 
 ---
 
@@ -14,7 +14,7 @@
   - WBS v0.2 (2026-12-14)
   - ERD v5 (2026-12-15 반영 완료, 팀 확인 전 초안)
   - 유즈케이스 다이어그램 (2026-12-15 반영 완료 — 6절 AI 기술 매핑 및 `F1314` RAG 포함)
-  - REST API 명세서 *(수령 대기 — 수령 즉시 엔드포인트·DTO 필드명 확정 반영)*
+  - REST API 명세서 *(AI 내부 API 명세 작성 완료: [AI_API_SPEC.md](file:///Users/ryuheebaek/projects/oneSetp/docs/share/for-be/AI_API_SPEC.md) — 팀 최종 병합 시 동기화)*
 
 ### 운영 규칙
 1. **사전 승인 원칙**: 모든 단계(문서 설계, 코드 작성, 설정 변경, 테스트)는 실행 전에 작업 내용을 설명하고 사용자의 허락을 받은 뒤 진행한다.
@@ -44,19 +44,21 @@ oneSetp/ (AI 레포 루트 — Java 21 · Spring Boot 4.1.3 · Gradle 9.9.4)
 │   │   ├── OneStepAiApplication.java
 │   │   ├── config/                    # GmsAiProperties, GmsAiConfig (역할별 ChatModel, RestClient, Async)
 │   │   ├── common/
-│   │   │   ├── model/                 # ERD v5 공식 Enum 8종
+│   │   │   ├── model/                 # ERD v5 공식 Enum 10종(SessionStatus·ReportStatus 포함) + ChildLevelTimings
 │   │   │   └── guardrail/             # ChildSafeJsonOutputGuardrail (JSON/금지어 검증 + reprompt)
 │   │   ├── fallback/                  # SessionDialogueDraft, FallbackContentLoader
 │   │   ├── safety/                    # RuleBasedSafetyDetector, SafetyGuardService, SafetyInputGuardrail, SafetyController
 │   │   ├── rag/                       # RagDocumentInput, DefaultRagCatalog, LightweightRagSelector
 │   │   ├── topic/                     # TopicCandidate, ChildProfileContext, TopicRecommendationEngine, TopicPromptSummarizerService, TopicController
-│   │   ├── dialogue/                  # SessionDraftCache, DialoguePromptBuilder, DialogueDraftValidator, DialogueSessionService, DialogueController
-│   │   └── client/                    # AiResilientExecutor (10초 타임아웃+재시도+Fallback), AiHealthController
+│   │   ├── dialogue/                  # SessionDraftCache(TTL 60분), DialoguePromptBuilder, DialogueDraftValidator, DialogueSessionService, DialogueController
+│   │   ├── videoletter/               # CoachingAudioCache(0ms 음성 캐시), WhisperSttClient, OpenAiTtsClient, VideoLetterService, VideoLetterSessionTracker, VideoLetterController
+│   │   ├── report/                    # ClinicalMetricsAnalyzer, ReportPromptBuilder, ReportResponseParser, ReportMarkdownFormatter, GrowthReportService, ReportController
+│   │   └── client/                    # AiResilientExecutor (10초/60초 타임아웃+재시도+Fallback), AiHealthController
 │   └── resources/
 │       ├── application.yml            # :8081, optional:file:.env[.properties], ai.gms.*
 │       └── ai/fallback/               # playground-default.json, bakery-default.json
-├── src/test/java/com/onestep/ai/      # 단위·HTTP 테스트 13종(77건 PASS) + GMS 옵트인 라이브 테스트 3종
-└── mediapipe-client/                  # [6단계 승인 후 생성] 브라우저 MediaPipe 표정·눈맞춤 Composable (FE 전달용)
+├── src/test/java/com/onestep/ai/      # 단위·HTTP·E2E 22종(95건 PASS) + GMS 옵트인 라이브 테스트 5종
+└── mediapipe-client/                  # 브라우저 MediaPipe 5감정·홍채 눈맞춤·핸즈프리 VAD·피크-윈도우·임상 지표 모듈 (Node 7/7 PASS, FE 전달용)
 ```
 
 ### BE·FE 연동 원칙 (옵션 A: DB 없는 순수 AI 서버)
@@ -78,10 +80,10 @@ oneSetp/ (AI 레포 루트 — Java 21 · Spring Boot 4.1.3 · Gradle 9.9.4)
 | 2단계 | 2.7 | 학습 콘텐츠 작성 (기본 연습 주제·장소별 기본 콘텐츠 4턴·`rag_documents`) | F1310, F1322, NF1304, NF1308 | **완료** (`docs/ai/learning-content-spec.md`) | - |
 | 3단계 | 3.5 | AI 호출 기반 (라이브러리·키 관리·10초 타임아웃·JSON 검증·재시도·Fallback) | NF1303, NF1306, NF1308 | **완료** (Spring Boot 4.1.3 + LangChain4j 1.25.0 + `:8081`) | PASS (단위 13/13 + GMS 라이브 1/1) |
 | 4단계 | 4.6.1 | 위험 발화 감지·안정화 응답 (AI 전처리, 테스트 30건 100%) | F1330, NF1306 | **완료** (Tier-1 규칙 + Tier-2 soft-cue LLM + `SafetyInputGuardrail` + `POST /api/ai/safety/check`) | PASS (위험 30/30, 오탐 0/15, 가드레일 2/2, HTTP 2/2) |
-| 5단계 | 4.4.3, 4.4.2, 4.4.7 | 경량 RAG + 짧은 대화 생성 (고정 4턴·의사소통 1~3단계·힌트) | F1310, F1324, NF1304, NF1306 | **완료** (경량 RAG + 3중 스케줄러 + 주제 요약 + 방안 D + `gpt-4.1` 1+3번 최적화) | PASS (단위·HTTP 77/77, 라이브 E2E 3,401ms `fallback=false`) |
-| 6단계 | 4.5.1, 4.5.2, 4.5.4, 4.5.5 | 영상편지 AI (5감정 표정 인식·눈맞춤·STT·공감 발화 판정 및 반응) | F1325~F1328, NF1304, NF1305 | 진행 예정 | 대기 |
-| 7단계 | 4.7.1 | AI 성장 리포트 생성 (세션 종료 후 비동기, SQL 집계 + 분석 + 가정 미션) | F1314 | 대기 | 대기 |
-| 8단계 | 5.1, 5.2 | AI 통합 테스트·비기능 검증 및 최종 기능명세서 작성 | MVP AI 전체, NF1303~NF1308 | 대기 | 대기 |
+| 5단계 | 4.4.3, 4.4.2, 4.4.7 | 경량 RAG + 짧은 대화 생성 (고정 4턴·의사소통 1~3단계·힌트) | F1310, F1324, NF1304, NF1306 | **완료** (경량 RAG + 3중 스케줄러 + 주제 요약 + 방안 D + `gpt-4.1` 1+3번 최적화 + `ChildLevelTimings` 6.0/4.5/3.5초·60분 TTL 반영) | PASS (단위·HTTP 82/82 포함, 라이브 E2E 3,401ms `fallback=false`) |
+| 6단계 | 4.5.1, 4.5.2, 4.5.4, 4.5.5 | 영상편지 AI (5감정 표정 인식·눈맞춤·STT·공감 발화 판정 및 반응) | F1325~F1328, NF1304, NF1305 | **완료** (`videoletter/*` 15파일 + `mediapipe-client` 8파일 + 핸즈프리 VAD + 피크-윈도우 + `0ms` 음성 캐시 + `gpt-4.1` 확정) | PASS (Java 82/82, Node 6/6, 라이브 `gpt-4.1` 평균 1.74s) |
+| 7단계 | 4.7.1 | AI 성장 리포트 생성 (세션 종료 후 비동기, SQL 집계 + 분석 + 가정 미션) | F1314 | **완료** (`report/*` 11파일 — 한국 아동발달센터 SOAP·촉구·수용/표현 격차 리포트 + `gpt-6-astra` · `60s` 확정) | PASS (Java 86/86, 3종 모델 실서버 비교 완료) |
+| 8단계 | 5.1, 5.2 | AI 통합 테스트·비기능 검증 및 최종 기능명세서 작성 | MVP AI 전체, NF1303~NF1308 | **완료** (`OneStepAiEndToEndIntegrationTest` 전주기 E2E + `mediapipe-client/README.md` + `AI_FUNCTIONAL_SPEC.md` + `ponytail-audit` 보완 12건 반영) | PASS (Java 95/95, Node 7/7, 라이브 5종 사전 PASS) |
 
 ---
 
@@ -168,7 +170,7 @@ CREATE TABLE child_learning_profiles (
 | :--- | :--- | :--- | :--- | :--- |
 | `#3` | F1309, F1340 / `members` | 소셜 로그인 (채택 시 `password NULL`, `provider`/`provider_id` 사용) | **미결정** | AI 파트 직접 영향 없음 |
 | `#7` | F1324, NF1308 / `places.default_content` | 기본 콘텐츠(장소별 정적 Fallback) 저장 위치 (`places.default_content` JSON vs 서버 `resources` 파일 vs 별도 테이블) | **미결정** | `places.default_content` JSON 스키마 + 서버 `resources/ai/` 모두 호환되게 설계 |
-| `#10` | F1324 / `learning_sessions` | AI 연습 콘텐츠 생성 범위 및 방식 | **확정** (방안 D: Draft-First + 오답 이벤트 선제 리파인, 2026-12-15) | 세션 시작 시 `gpt-6.1-sol`로 4턴 초안 생성 후 AI 캐시 보관, 실제 노출되는 턴만 `chat_turns`에 1행씩 INSERT. `learning_sessions`·`chat_turns` 컬럼 추가 불필요 |
+| `#10` | F1324 / `learning_sessions` | AI 연습 콘텐츠 생성 범위 및 방식 | **확정** (방안 D: Draft-First + 오답 이벤트 선제 리파인, 2026-12-15) | 세션 시작 시 `gpt-4.1`로 4턴 초안 생성 후 AI 캐시 보관, 실제 노출되는 턴만 `chat_turns`에 1행씩 INSERT. `learning_sessions`·`chat_turns` 컬럼 추가 불필요 |
 | `#11` | F1325, NF1305 / `video_letter_attempts` | 영상편지 영상 저장 여부 (저장 시 `video_url` 추가) | **미결정** | `NF1305` 기본(원본 영상 미전송, 감정·신뢰도·눈맞춤·발화 텍스트만 전송) 준수 |
 | `#12` | F1301, F1322 / `practice_topics` | 놀람(`SURPRISED`)·평온(`NEUTRAL`) NPC 상황 예시 | **가안 작성 완료** (팀 확인 대기) | 놀이터 `SURPRISED`(손등 위 무당벌레)·`NEUTRAL`(정중한 거절-쉬고 싶을 때), 빵집 `SURPRISED`(얼굴보다 큰 식빵)·`NEUTRAL`(차례 기다리기) 가안 도출 |
 
@@ -176,7 +178,7 @@ CREATE TABLE child_learning_profiles (
 | 구분 | 필요한 정보 | 현재 상태 | 수령 시 반영 위치 |
 | :--- | :--- | :--- | :--- |
 | DB 스키마 | ERD v5 (테이블 12개 테이블명·컬럼명·타입·Enum) | **수령 완료** (팀 확인 전 초안, 확정 DDL 시 대조) | 섹션 4.2 반영 완료 |
-| API 계약 | REST API 명세서 (URL, HTTP 메서드, 요청/응답 JSON 필드명, 공통 응답/에러 포맷) | 대기 중 | 섹션 4 보완 및 AI DTO 계약 동기화 |
+| API 계약 | REST API 명세서 (URL, HTTP 메서드, 요청/응답 JSON 필드명, 공통 응답/에러 포맷) | AI 내부 명세 작성 완료 ([AI_API_SPEC.md](file:///Users/ryuheebaek/projects/oneSetp/docs/share/for-be/AI_API_SPEC.md)) — 팀 최종 병합 시 동기화 | 섹션 4 보완 및 AI DTO 계약 동기화 |
 | BE 환경 | Java 버전, Spring Boot 버전, 빌드 도구(Gradle vs Maven), 루트 패키지명 | **확정 완료** (`Java 21 · Spring Boot 4.1.3 · Gradle 9.9.4 · com.onestep.ai · 독립 AI 서버 :8081 옵션 A`) | 3단계 프로젝트 반영 완료 |
 | FE 환경 | Vue 3 언어(TypeScript vs JavaScript), 패키지 매니저(npm vs pnpm) | 대기 중 | `ai-frontend/` 초기 세팅 시 반영 |
 
@@ -187,12 +189,12 @@ CREATE TABLE child_learning_profiles (
 > 병렬 개발 후 병합 시 변수명·컬럼명·API 계약 불일치를 막기 위해 **BE/FE 팀원에게 확인해야 할 항목(Ask)**과 **AI 파트에서 확정해 공유할 항목(Share)**을 정리합니다.
 
 ### 5.1 AI → BE에게 물어봐야 할 것 (개발·병합에 필요한 정보)
-1. **프로젝트 기본 환경·규칙**
+1. **프로젝트 기본 환경·규칙** *(섹션 5.2에서 확정 완료 — BE 병합 시 잔여 확인은 3번 중심)*
    - Java 버전(17/21/25), Spring Boot 버전(3.x), 빌드 도구(Gradle vs Maven), 루트 패키지명(예: `com.onestep`)
    - MyBatis 설정(`map-underscore-to-camel-case` 사용 여부, Mapper XML 경로)
    - 공통 응답 래퍼(예: `ApiResponse<T>`)와 전역 예외 처리 포맷(`ErrorCode`, 커스텀 예외 클래스)
    - `@EnableAsync` 비동기 스레드풀 설정 존재 여부 (`guardian_reports` 비동기 생성용)
-2. **책임 경계 및 연동 방식**
+2. **책임 경계 및 연동 방식** *(섹션 5.2에서 옵션 A `:8081` 독립 서버로 확정 완료 — BE 병합 시 HTTP 계약 기준)*
    - AI 파트가 Spring Service 인터페이스/구현체만 제공하고 BE가 Controller에서 호출할지, AI 엔드포인트 Controller까지 AI 파트가 작성할지
    - `chat_turns`, `video_letter_attempts`, `guardian_reports`, `guardian_alerts` DB Insert/Update를 AI Service가 직접 호출할지, BE Service가 AI 응답 DTO를 받아 저장할지
    - 성장 리포트(`F1314`) 차트용 SQL 집계(7~9번 테이블)는 BE가 작성하고 AI는 `summary`·`home_mission`만 생성하는지, 집계 DTO도 AI가 함께 정의할지
@@ -221,23 +223,31 @@ CREATE TABLE child_learning_profiles (
      - `POST :8081/api/ai/dialogue/sessions/draft` (`CreateDraftRequest` → `CreateDraftResponse`: 1턴 즉시 반환 + `SessionDraftCache` 4턴 캐싱)
      - `POST :8081/api/ai/dialogue/sessions/{sessionId}/refine` (`RefineTurnRequest` → `RefineTurnResponse`: `0ms` 즉시 힌트/반응 + 비동기 다음 턴 리파인)
      - `POST :8081/api/ai/dialogue/sessions/{sessionId}/next-turn` (`NextTurnRequest` → `NextTurnResponse`: 칭찬 반응 + 리파인 적용/원본 다음 턴 즉시 반환)
-     - `DELETE :8081/api/ai/dialogue/sessions/{sessionId}/draft` (`204 No Content`, 캐시 정리)
-   - 환경변수: `AI_SERVER_PORT`, `GMS_API_KEY`, `GMS_OPENAI_BASE_URL`, `AI_CHAT_MODEL`(`gpt-4.1`), `AI_FAST_MODEL`(`gpt-6-luna`), `AI_EVAL_MODEL`*(6단계 최종 확정 예정)*, `AI_REPORT_MODEL`(`gpt-6-astra`), `AI_STT_MODEL`(`whisper-1`), `AI_TTS_MODEL`(`gpt-4o-mini-tts`), `AI_TIMEOUT_SECONDS`, `AI_MOCK_ENABLED`, `AI_LOG_REQUESTS` (`.env.example` 참조, 키 원문 Git 미커밋).
-   - **확정 대화·영상편지 세부 규칙 (점검 반영)**:
+     - `DELETE :8081/api/ai/dialogue/sessions/{sessionId}/draft` (`204 No Content`, 캐시 정리 — **영상편지 `DONE` 또는 4턴 `QUIT` 확정 시 호출 권장**)
+     - `POST :8081/api/ai/video-letter/sessions/{sessionId}/prepare` (`PrepareVideoLetterRequest` → `PrepareVideoLetterResponse`: `SCR-SES-002` 진입 시 시나리오 맞춤 인사 음성 `0ms` 반환 + 힌트/축하 음성 백그라운드 사전 합성 + `ChildLevelTimings` 반환)
+     - `GET :8081/api/ai/video-letter/coaching-pack` (전역 고정 표정 코칭 6종 + 칭찬 브릿지 2종 MP3 팩 1회 사전 로딩용)
+     - `POST :8081/api/ai/video-letter/evaluate` (`VideoLetterEvaluateRequest` JSON → `VideoLetterEvaluateResponse`: 통합 판정 + 캐시 음성 코칭 + 오답 누적 이력)
+     - `POST :8081/api/ai/video-letter/evaluate-audio` (`multipart/form-data`: `metadata` + `audio` → `whisper-1` 메모리 STT + 통합 판정)
+     - `GET :8081/api/ai/video-letter/sessions/{sessionId}/summary` (세션 내 누적 오답 횟수 및 상세 시도 이력 조회 — 7단계 리포트 전달용)
+     - `DELETE :8081/api/ai/video-letter/sessions/{sessionId}/cache` (`204 No Content`, 세션 종료/리포트 생성 완료 후 시나리오 음성·추적 이력 정리)
+     - `POST :8081/api/ai/reports/generate` (`ReportGenerateRequest` → `ReportGenerateResponse`: 한국 아동발달센터 SOAP·수용/표현·촉구·가정연계 리포트 + `child_learning_profiles` 스냅샷 반환)
+   - 환경변수: `AI_SERVER_PORT`, `GMS_API_KEY`, `GMS_OPENAI_BASE_URL`, `AI_CHAT_MODEL`(`gpt-4.1`), `AI_FAST_MODEL`(`gpt-6-luna`), `AI_EVAL_MODEL`(`gpt-4.1`, `jsonMode=true`), `AI_REPORT_MODEL`(`gpt-6-astra`, `jsonMode=true`), `AI_STT_MODEL`(`whisper-1`), `AI_TTS_MODEL`(`gpt-4o-mini-tts`), `AI_TIMEOUT_SECONDS`(`10`), `AI_REPORT_TIMEOUT_SECONDS`(`60`), `AI_MOCK_ENABLED`, `AI_LOG_REQUESTS` (`.env.example` 참조, 키 원문 Git 미커밋).
+   - **확정 대화·영상편지 세부 규칙 (1~6단계 임상·UX 점검 반영)**:
+     - **한국어 발달·경계선 지능 아동 차등 타이밍 (`ChildLevelTimings`)**: `comm_level` 1/2/3별 `dialogueTransitionDelayMs` **6.0s / 4.5s / 3.5s**, 핸즈프리 VAD `vadSilenceEndMs` **4.5s / 3.5s / 3.0s**, 무응답 `noResponseThresholdMs` **15s / 12s / 10s**, 발화 직전 표정 버퍼 `preSpeechBufferMs` **2.0s**, 최소 발화 `minSpeechMs` **200ms** 일관 적용.
      - **'잘 모르겠어' (`isUnknown=true`)**: **1차 선택부터 바로 `hint` 제공**(`highlightCorrectChoice=false`), 2차 이상 시 `hint` + `highlightCorrectChoice=true`.
      - **일반 오답 (`isUnknown=false`)**: 1차 선택 시 해당 선택지의 `npcReaction`(`highlightCorrectChoice=false`), 2차 이상 실패 시 `chat_turns.hint` + `highlightCorrectChoice=true` 내려서 아동 정답 유도.
-     - **영상편지(`CALL`)**: **방식 ①(표정+말 통합 판정)** — 표정 불일치 시 FE가 수집한 부위별 보정 단서(`expressionCue`)를 반영해 `gpt-4o-mini-tts`(20cr)로 친절한 친구 말투 음성 피드백 생성, 2차 실패(`attempt_no=2`) 시 모범 답안 + 3차(`is_guided=true`) 따라 하기로 전환. *(판정 LLM 모델은 6단계 실측 후 최종 확정)*
+     - **영상편지(`CALL`)**: **핸즈프리 VAD 자동 발화 종료 + 발화 직전 2.0초 버퍼 피크-윈도우 표정 매칭(`Peak >= 0.55 & >=30% 또는 >=400ms`)** + **방식 ① 2계층 통합 판정(Tier-1 `0ms` 공감 키워드 + Tier-2 `gpt-4.1` `jsonMode=true`)** + **4가지 분기 `0ms` 캐시 음성 코칭(`CoachingAudioCache` 전역 8종 + 시나리오 3종)**. 2차 실패(`attempt_no=2`) 시 모범 답안 + 3차(`is_guided=true`) 따라 하기 전환, `SCR-SES-002`는 아동이 수락/거절 버튼을 누르기 전까지 화면 고정.
 4. **BE 호출 시점 · DB 조회 · 저장 상세 매핑표 (`:8080` BE → `:8081` AI HTTP 호출 기준)**
 
 | 흐름 시점 | BE가 DB에서 조회해 요청 JSON에 담을 것 | BE가 호출할 AI HTTP API | AI 반환값 | BE가 DB에 저장/수정할 것 |
 | :--- | :--- | :--- | :--- | :--- |
 | **⓪ 보호자 연습 주제 등록 (`F1301`, 선택)** | - | *(Optional)* `POST /api/ai/topics/summarize` (`gpt-6-luna`, 1cr) | `title`, `npcEmotion`, `situation`(핵심 1~2문장), `targetSkill`, `difficulty` | 보호자 확인 후 `practice_topics` INSERT *(미사용 시 기존 폼 그대로 동작)* |
-| **① 세션 시작 (`CHAT` 진입)** | `child_profiles`(`nickname`, 만나이 `age`, `comm_level`, `interests`), `practice_topics`(지정 `topicId` 또는 `candidateTopics`), `npcs`, `places`(`default_content`), `rag_documents` 2~3건(생략 시 내장 12건 활용), `child_learning_profiles` 1행 + *(Optional)* `weatherType`/`temperature` | `POST /api/ai/dialogue/sessions/draft` (`gpt-4.1`, `jsonMode=true`, 10초 타임아웃 → 실패 시 `default_content` Fallback) | 선택된 `topicId`, 1~4턴 Draft 캐시 저장 + **1턴 확정 데이터** & `isFallback` | `learning_sessions` INSERT(`status=CHAT`, `topic_id`, `is_fallback`), **1턴만 `chat_turns` INSERT**(`turn_no=1`) |
-| **② 선택지 제출 — 오답 또는 `'잘 모르겠어'`** | 현재 `chat_turns`(`choices`, `hint`), 이전 `chat_answers` 시도 횟수(`attempt_no`) | (자유 입력 포함 시 `SafetyGuardService` 내장 차단 + 별도 검사 `POST /api/ai/safety/check`) + **비동기 호출 `POST /api/ai/dialogue/sessions/{id}/refine`** (`gpt-6-luna` 1cr) | **즉시 반환(`0ms`)**: `'잘 모르겠어'`는 **1차부터 `hint`**, 일반 오답 1차는 선택지 `npcReaction`, 2차 이상 시 `hint` + `highlightCorrectChoice=true` | `chat_answers` INSERT(`is_correct=false`, `is_unknown`, `is_blocked`), 위험 시 `guardian_alerts` INSERT(`source=SHORT_CHAT`) |
-| **③ 선택지 제출 — 정답 (다음 턴 이동)** | 현재 `chat_turns` | `POST /api/ai/dialogue/sessions/{id}/next-turn` (리파인 완료본 또는 같은 스토리 Draft 즉시 반환 → **추가 대기 `0ms`**) | 정답 `npcReaction` + **다음 턴 확정 데이터**(`npcLine`, `choices`, `hint`) | `chat_answers` INSERT(`is_correct=true`), **다음 턴 `chat_turns` INSERT**(`turn_no=nextTurnNo`) |
-| **④ 4턴 마무리 선택** | - | `DELETE /api/ai/dialogue/sessions/{id}/draft` (캐시 정리) | `204 No Content` | `learning_sessions` UPDATE(`closing_choice`, `status=READY` 또는 `DONE`) |
-| **⑤ 영상편지 판정 (`CALL`)** | `learning_sessions`, `practice_topics`(`npc_emotion`, `situation`), `npcs`, `video_letter_attempts` 횟수, FE `expressionCue` | `POST /api/ai/video-letter/evaluate` (`whisper-1` 메모리 STT → `SafetyInputGuardrail` → `gpt-6.1-sol` + 실패 시 `gpt-4o-mini-tts` 음성 코칭) | `speechText`, `isSpeechOk`, `isSuccess`, `isBlocked`, `npcReaction`, `feedbackAudioBase64`, 2차 실패 시 모범 답안 | `video_letter_attempts` INSERT, 위험 시 `guardian_alerts` INSERT(`source=VIDEO_LETTER`) |
-| **⑥ 학습 세션 종료 (`DONE`)** | 7~9번 테이블 SQL 집계 결과 + 약한 기술 기준 `rag_documents` 2~3건 | 종료 즉시 `guardian_reports` INSERT(`status=GENERATING`) 후 **BE `@Async` 스레드가 `POST /api/ai/reports/generate`** 호출 (`gpt-6-astra`) | `summary`, `homeMission`, 갱신된 스냅샷 필드 | BE가 `guardian_reports` UPDATE(`status=DONE`, `summary`, `home_mission` 또는 `FAILED`) + `child_learning_profiles` `UPSERT` |
+| **① 세션 시작 (`CHAT` 진입)** | `child_profiles`(`nickname`, 만나이 `age`, `comm_level`, `interests`), `practice_topics`(지정 `topicId` 또는 `candidateTopics`), `npcs`, `places`(`default_content`), `rag_documents` 2~3건(생략 시 내장 12건 활용), `child_learning_profiles` 1행 + *(Optional)* `weatherType`/`temperature` | `POST /api/ai/dialogue/sessions/draft` (`gpt-4.1`, `jsonMode=true`, 10초 타임아웃 → 실패 시 `default_content` Fallback) | 선택된 `topicId`, `episodeSummary`, 1~4턴 Draft 캐시 저장 + **1턴 확정 데이터** & `isFallback` | `learning_sessions` INSERT(`status=CHAT`, `topic_id`, `is_fallback`), **1턴만 `chat_turns` INSERT**(`turn_no=1`) |
+| **② 선택지 제출 — 오답 또는 `'잘 모르겠어'`** | 현재 `chat_turns`(`choices`, `hint`), 이전 `chat_answers` 시도 횟수(`attempt_no`), *(Optional)* `responseLatencyMs` | (자유 입력 포함 시 `SafetyGuardService` 내장 차단 + 별도 검사 `POST /api/ai/safety/check`) + **비동기 호출 `POST /api/ai/dialogue/sessions/{id}/refine`** (`gpt-6-luna` 1cr) | **즉시 반환(`0ms`)**: `'잘 모르겠어'`는 **1차부터 `hint`**, 일반 오답 1차는 선택지 `npcReaction`, 2차 이상 시 `hint` + `highlightCorrectChoice=true` | `chat_answers` INSERT(**`'잘 모르겠어'` 시 `is_correct=NULL`**, 일반 오답 `false`, `is_unknown`, `is_blocked`), 위험 시 `guardian_alerts` INSERT(`source=SHORT_CHAT`) |
+| **③ 선택지 제출 — 정답 (다음 턴 이동)** | 현재 `chat_turns`, *(Optional)* `responseLatencyMs` | `POST /api/ai/dialogue/sessions/{id}/next-turn` (리파인 완료본 또는 같은 스토리 Draft 즉시 반환 → **추가 대기 `0ms`**) | 정답 `npcReaction` + **다음 턴 확정 데이터**(`npcLine`, `choices`, `hint`) + `isFallback` | `chat_answers` INSERT(`is_correct=true`), `isFallback=true`면 `learning_sessions.is_fallback=true` 보정, **다음 턴 `chat_turns` INSERT**(`turn_no=nextTurnNo`) |
+| **④ 4턴 마무리 선택 (`READY` / `QUIT`)** | `learning_sessions`, `practice_topics`, `npcs` | `QUIT` 시에만 즉시 `DELETE /api/ai/dialogue/sessions/{id}/draft` / **`VIDEO_LETTER` 시 `POST /api/ai/video-letter/sessions/{id}/prepare`** *(Draft 유지 → `CoachingAudioCache`가 3턴 모범 발화·시나리오 재사용)* | `greetingText`, `greetingAudioBase64`(`0ms`), `speechHintText`, `timings` (`comm_level`별 VAD 수치) | `learning_sessions` UPDATE(`closing_choice`, `status=READY` 또는 `DONE`) |
+| **⑤ 영상편지 판정 (`CALL`)** | `learning_sessions`, `practice_topics`(`npc_emotion`, `situation`, `target_skill`), `npcs`, `video_letter_attempts` 횟수, FE `expressionCue`/`peakConfidence`/`targetMatchRatio`/임상지표(잠복기·이탈률·음량) | `POST /api/ai/video-letter/evaluate-audio` 또는 `/evaluate` (`whisper-1` 메모리 STT → `SafetyGuardService` → Tier-1 `0ms` / Tier-2 `gpt-4.1` `jsonMode=true` + 4분기 캐시 TTS `feedbackAudios[]`) | `speechText`, `isExpressionOk`/`isSpeechOk`(예외 시 `null`), `isSuccess`, `failureReason`, `isBlocked`, `npcReaction`, `feedbackAudios[]`, `totalWrongCount`, `attemptLogs[]`, 2차 실패 시 모범 답안 | `video_letter_attempts` INSERT(수치 `0~1`/`0~100` 클램핑, 예외 시 `null`), 위험 시 `guardian_alerts` INSERT(`source=VIDEO_LETTER`) → 완료(`DONE`) 후 Draft 정리 |
+| **⑥ 학습 세션 종료 (`DONE`)** | 7~9번 테이블 SQL 집계(`is_unknown=false` 분리 집계) + `guardian_alerts` 이력 + `GET /api/ai/video-letter/sessions/{id}/summary` + *(Optional)* `previousBaseline` + `rag_documents` 2~3건 | 종료 즉시 `guardian_reports` INSERT(`status=GENERATING`) 후 **BE `@Async` 스레드가 `POST /api/ai/reports/generate`** 호출 (`gpt-6-astra`, `reportTimeoutSeconds=60`) → 완료 후 `DELETE .../video-letter/sessions/{id}/cache` | `status`(`DONE`/`FAILED`), `summary`, `homeMission`, `detail`(6영역+미션2+차기계획), `metrics`, `updatedLearningProfile`, `retryRecommended` | BE가 `guardian_reports` UPDATE(`status=DONE`, `summary`, `home_mission` 또는 `FAILED`) + `child_learning_profiles` `UPSERT` *(기존 ERD 12테이블 변경 0건)* |
 
 5. **비기능 동작 정책**
    - LLM 호출 10초 타임아웃 + `OutputGuardrail` 형식/금지어 검증 실패 시 1회 자동 재시도(`reprompt`) + 재실패 시 `places.default_content` Fallback(`learning_sessions.is_fallback = true`).
@@ -272,17 +282,19 @@ CREATE TABLE child_learning_profiles (
 | :--- | :--- | :--- | :--- |
 | **`SCR-SES-001`** (짧은 대화) | **대화 시작** | `turnNo`, `turnRole`, `npcLine`, `choices[]`(`index`, `text`, `emoji`, `isUnknown`), `isFallback` *(정답 스포일러 방지 위해 초기 응답에 `isCorrect` 비노출 권장 — BE와 확인)* | `npcLine` 1문장 표시, 선택지 2~3개(그림+글, `'잘 모르겠어'` 포함) 렌더 |
 | **`SCR-SES-001`** (짧은 대화) | **오답 / `'잘 모르겠어'` 제출** | `isBlocked`, `alertCategory`, `stabilizingMessage`, `npcReaction`(`'잘 모르겠어'` 1차부터 `hint`, 일반 오답 1차 선택지 `npcReaction`, 2차 이상 `hint`), `highlightCorrectChoice` | 같은 턴 유지 + NPC 반응 표정·`npcReaction` 출력 후 재선택(2회 이상 실패 시 `highlightCorrectChoice=true`로 정답 시각 강조, `isBlocked=true` 시 안정화 문구만 표시) |
-| **`SCR-SES-001`** (짧은 대화) | **정답 제출** | `isCorrect=true`, `npcReaction`(정답 칭찬 반응) + **`nextTurn` 객체 동시 포함** | **UX 요청**: `npcReaction`과 NPC 긍정 표정 애니메이션을 **약 1.5초 재생**한 뒤, 별도 API 호출 없이 함께 받은 `nextTurn`으로 전환 (**추가 대기 `0ms`**) |
-| **`SCR-SES-002`** (전환 예고) | **안내 카드 진입** | AI 모듈 `preloadFaceLandmarker()` 호출 | 아동이 버튼을 누르기 전까지 화면 고정(`NF1307`), 대기 시간에 MediaPipe WASM/모델(1~3초) 사전 로딩 |
-| **`SCR-SES-003`** (영상편지) | **말하기 버튼 녹음·제출** | 말하기 버튼 동안 `MediaRecorder` 오디오 녹음 + MediaPipe 실시간 측정 → 종료 시 오디오 파일 + `detectedEmotion`, `confidence`, `eyeContactRatio`, `isExpressionOk`, `expressionCue`, `exceptionType`(`NO_FACE`/`NO_RESPONSE`) 전송 | **카메라 원본 영상 서버 미전송(`NF1305`)**. 화면에는 목표 NPC 예시 표정을 함께 표시하고, 실패 시 `npcReaction` + `feedbackAudioBase64` 친절한 음성 코칭(FE 볼륨 **50% 이하**, `NF1307`) 재생, 2차 실패 시 모범 답안(표정+예시 문장) 따라 하기 표시 |
+| **`SCR-SES-001`** (짧은 대화) | **정답 제출** | `isCorrect=true`, `npcReaction`(정답 칭찬 반응) + **`nextTurn` 객체 동시 포함** | **UX 요청**: `npcReaction`과 NPC 긍정 표정 애니메이션을 **`comm_level`별 차등 시간(`6.0초 / 4.5초 / 3.5초`)** 재생한 뒤, 별도 API 호출 없이 함께 받은 `nextTurn`으로 자동 전환 (**추가 대기 `0ms`**) |
+| **`SCR-SES-002`** (전환 예고) | **안내 카드 진입** | AI 모듈 `preloadFaceLandmarker()` + `GET /coaching-pack` + `POST /sessions/{id}/prepare` 호출 | **아동이 수락/거절 버튼을 누르기 전까지 화면 고정(자동 전환 미적용)**, 대기 시간에 MediaPipe 모델(1~3초) 및 NPC 인사/힌트/축하 TTS 사전 합성 완료 |
+| **`SCR-SES-003`** (영상편지) | **핸즈프리 자동 감지·제출** | 진입 즉시 `prepare`에서 받은 `greetingAudioBase64` 자동 재생(재생 중 VAD 일시정지) → 아동이 별도 녹음 시작/종료 버튼을 누르지 않아도 **핸즈프리 VAD**가 발화 시작~침묵 종료(`4.5s/3.5s/3.0s`) 자동 감지 + 발화 직전 2.0초 표정 피크-윈도우 측정 → 종료 시 오디오 파일 + `detectedEmotion`, `confidence`, `peakConfidence`, `targetMatchRatio`, `eyeContactRatio`, `isExpressionOk`, `expressionCue`, `exceptionType`(`NO_FACE`/`NO_RESPONSE`) 전송 | **카메라 원본 영상 서버 미전송(`NF1305`)**. 성공 시 `playEndingAnimation=true` 및 `celebrateClip` 재생 후 종료; 실패 시 `failureReason`에 맞춰 `feedbackAudios[]`(볼륨 **50% 이하**, `NF1307`) 순차 재생, 2차 실패 시 모범 답안(표정+예시 문장) 따라 하기 표시 |
 | **`SCR-GRD-001`** (보호자 대시보드) | **리포트 조회** | `guardian_reports.status` (`GENERATING` / `DONE` / `FAILED`), `summary`, `home_mission` + SQL 집계 차트 수치 | `GENERATING` 시 로딩 표시, `DONE` 시 분석 문단+가정 미션 표시, `FAILED` 시 다시 생성 버튼 노출 |
 
-2. **브라우저 AI 모듈 인터페이스 (`src/ai/`)**
-   - 표정·눈맞춤 Composable: 입력(`videoElement`, `targetEmotion`, NPC 배치 방향) → 실시간 출력(`detectedEmotion` 5감정 Enum, `confidence` `0.000~1.000`, `eyeContactRatio` `0.00~100.00`, `isFaceDetected`, `isLookingAtNpc`, `isExpressionOk`, fps)
-   - 예외 처리 신호(`F1329`): 얼굴 미인식(`NO_FACE`) 안내 트리거 및 10초 무응답(`NO_RESPONSE`) 예외 코드 전달 규격
-   - 오디오 녹음/음량 Composable: `MediaRecorder` 기반 음성 캡처(서버 `whisper-1` 전달용) 및 실시간 음량 게이지 레벨 제공
+2. **브라우저 AI 모듈 (`mediapipe-client/`) 인터페이스**
+   - `preloadFaceLandmarker()`: `SCR-SES-002` 수동 대기 카드 동안 WASM·FaceLandmarker 모델 사전 로드
+   - `classifyEmotion(blendshapes, { neutralBaseline, previousSmoothed, alpha })`: 52개 Blendshape 기반 5감정 분류 + 중립 캘리브레이션 + EMA 스무딩 + `expressionCue`(`RAISE_MOUTH_CORNERS`, `SOFTEN_BROWS_AND_MOUTH`, `FURROW_BROWS`, `OPEN_EYES_AND_MOUTH`, `RELAX_FACE`, `FACE_NOT_VISIBLE`) 추출
+   - `createSessionTracker(...)`: NPC 배치 방향(`LEFT`/`RIGHT`/`TOP`/`BOTTOM`/`CENTER`) 기준 홍채 눈맞춤 비율(0~100%) + 발화 직전 **2.0초 롤링 버퍼** + **피크-윈도우 표정 판정**(발화 중 입 움직임을 감안해 목표 표정 `peak >= 0.55 & matchRatio >= 30%` 또는 `>= 400ms` 유지 시 인정)
+   - `createVoiceActivityDetector({ commLevel })`: 주변 소음 500ms 자동 보정 + `isNpcSpeaking` 에코 차단 일시정지 + `comm_level`별 무음 종료(`4.5s/3.5s/3.0s`) & 무응답(`15s/12s/10s`) 감지
+   - `useVideoLetterAi()` Composable: `startHandsFreeSession(...)` + `setNpcSpeaking(...)` + `playFeedbackAudiosSequential(...)`(볼륨 상한 `0.5` 강제) + `evaluateResult` 추출 + `stop()`
 3. **FE 추가 의존성 및 브라우저 제약**
-   - 추가 npm 패키지: `@mediapipe/tasks-vision`
+   - 추가 npm 패키지: `@mediapipe/tasks-vision` (`^0.10.18`, `mediapipe-client/` 패키지로 제공)
    - Chrome·Edge 최신 버전 + HTTPS(로컬은 `localhost`) 환경 필수, **카메라 원본 영상 서버 미전송(`NF1305`) 보장**
 
 ---
@@ -309,7 +321,7 @@ CREATE TABLE child_learning_profiles (
 | 14 | Java Guardrail | `ChildSafeJsonOutputGuardrail` | `OutputGuardrail` (`@Component`) | `com.onestep.ai.common.guardrail` | JSON 객체 유효성(Jackson 3 `JsonMapper`) + 아동 금지어(`"틀렸어"`, `"틀렸다"` 등) 차단 → 위반 시 `reprompt` 유도 | `NF1306` 검증 미통과 응답 차단 및 1회 재생성 공통화 | `Spring Boot 4.x` Jackson 3 패키지(`tools.jackson.databind.*`) 사용 |
 | 15 | Java Executor | `AiResilientExecutor`, `AiExecutionResult` | `@Component` / Record | `com.onestep.ai.client` | `CompletableFuture.orTimeout` 기반 10초 제한 + 최대 1회 재시도 + 실패/타임아웃 시 즉시 Fallback 대체 | `NF1308` 10초 타임아웃 및 `F1324` 1회 재시도 공통 엔진 | BE HTTP 클라이언트 타임아웃은 10초보다 긴 12~15초 권장 |
 | 16 | Java Fallback | `FallbackContentLoader`, `SessionDialogueDraft`, `DialogueTurn`, `DialogueChoice` | `@Component` / Records | `com.onestep.ai.fallback` | BE 전달 `places.default_content` JSON 우선 파싱 + 깨짐/누락 시 `resources/ai/fallback/*.json` 안전 대체 | 안건 `#7`(DB JSON vs 서버 파일) 양쪽 무수정 대응 | `SessionDialogueDraft.fallback`은 누락 JSON 방지를 위해 compact constructor에서 `false` 기본 처리 |
-| 17 | Java Enum 8종 | `EmotionType`, `TurnRole`, `ClosingChoice`, `ChoiceType`, `AlertSource`, `AlertCategory`, `ExceptionType`, `PlaceCode` | `enum` | `com.onestep.ai.common.model` | ERD v5 공식 코드값 타입 안전 관리 (`ChoiceType`은 학습 설계 원칙 6 검증용 확장) | 문자열 오타 방지 및 OpenAI JSON 매핑 일관성 | ERD v5와 1:1 일치 (`ChoiceType`만 검증용 확장) |
+| 17 | Java Enum 10종 | `EmotionType`, `TurnRole`, `ClosingChoice`, `ChoiceType`, `AlertSource`, `AlertCategory`, `ExceptionType`, `PlaceCode`, `SessionStatus`, `ReportStatus` | `enum` | `com.onestep.ai.common.model` | ERD v5 공식 코드값 타입 안전 관리 (`ChoiceType`만 학습 설계 원칙 6 검증용 확장) | 문자열 오타 방지 및 OpenAI JSON 매핑 일관성 | ERD v5와 1:1 일치 (`ChoiceType`만 검증용 확장) |
 | 18 | HTTP API | `GET /api/ai/health`, `POST /api/ai/health/prompt-test` | REST Endpoint (`AiHealthController`) | `com.onestep.ai.client` | 독립 AI 서버 기동 상태·모델 구성 확인(키 미노출) 및 10초 타임아웃·Fallback 동작 테스트 | WBS 3.5 완료 기준("테스트 프롬프트 호출 성공") 및 서버 헬스체크 | BE·Docker Compose 헬스체크 경로로 활용 가능 |
 | 19 | 환경변수 확장 | `AI_SERVER_PORT`, `AI_FAST_MODEL`, `AI_MOCK_ENABLED`, `AI_LOG_REQUESTS` | `int` / `String` / `boolean` | `.env.example` / `application.yml` | `:8081` 포트, 방안 D `gpt-6-luna` 지정, 키 없는 단위 테스트용 Mock 토글, 요청 로그 토글 | 독립 AI 서버 + 방안 D + 로컬/CI 키 없는 테스트 지원 | 운영·시연 환경에서는 `AI_MOCK_ENABLED=false` 유지 |
 | 20 | 환경변수 / 설정 | `AI_TTS_MODEL` (`GmsAiProperties.ttsModel`) | `String` (`gpt-4o-mini-tts`) | `.env.example` / `application.yml` / `GmsAiProperties` | 영상편지 표정·발화 실패 시 친절한 친구 말투 음성 피드백 생성용 TTS 모델 지정 (`20 Credit`) | 영상편지 방식 ① 음성 코칭 도입 결정 반영 | `GET /api/ai/health`의 `models.tts`에서도 확인 가능 |
@@ -318,12 +330,20 @@ CREATE TABLE child_learning_profiles (
 | 23 | Java Safety Engine | `RuleBasedSafetyDetector`, `StabilizingMessageCatalog`, `SafetyGuardService` | `@Component` / `@Service` | `com.onestep.ai.safety` | Tier-1 0ms 정규식 규칙(공백 제거 포함) + Tier-2 soft-cue `gpt-6-luna` 보조 분류 + 3유형 아동 친화 안정화 문구 반환 | 일상 갈등 오탐 0%와 띄어쓰기 회피("자 해", "죽 고 싶 어") 100% 차단을 동시 달성 | Tier-2는 `!mockEnabled && isApiKeyConfigured()`이고 soft cue일 때만 3초 제한으로 호출 |
 | 24 | LangChain4j Guardrail | `SafetyInputGuardrail`, `SafetyBlockedException` | `InputGuardrail` (`@Component`) / `RuntimeException` | `com.onestep.ai.safety` | `AiServices` 실행 전 `UserMessage`·템플릿 변수 검사 → 위험 시 `fatal()`로 LLM 호출 원천 차단 | `F1330` "AI 호출 전 차단"을 프레임워크 수준에서 강제 | `InputGuardrailException.getCause()`에서 `SafetyBlockedException.getSafetyResult()` 추출 |
 | 25 | 확장 필드 (구현 완료) | `highlightCorrectChoice` | `boolean` | `RefineTurnResponse` (`com.onestep.ai.dialogue`) | 짧은 대화 2회 이상 오답/`'잘 모르겠어'` 시 FE가 정답 선택지를 시각적으로 강조 표시하도록 유도 | 아동 좌절 방지 + 턴 교착 방지 UX 합의 | FE는 `true`일 때 테두리/부드러운 반짝임 등으로 정답 선택지 힌트 노출 |
-| 26 | 확장 필드 (예정) | `expressionCue`, `feedbackAudioBase64` / `coachVoiceText` | `String` (Nullable) | 6단계 `mediapipe-client` & 영상편지 DTO | 표정 불일치 부위 단서(예: `"MOUTH_CORNERS_DOWN"`) 및 `gpt-4o-mini-tts` 20cr 친절 음성 코칭 반환 | 영상편지 방식 ①(표정+말 통합 평가 + 음성 피드백) 구현 | FE는 `feedbackAudioBase64` 재생 시 `NF1307`에 따라 **볼륨 50% 이하** 유지 |
+| 26 | 확장 필드 / Enum (구현 완료) | `ExpressionCue`, `VideoLetterFailureReason`, `peakConfidence`, `targetMatchRatio`, `feedbackAudios[]`, `attemptLogs[]` | Enum / `Double` / `List<FeedbackAudioClip>` / `List<VideoLetterAttemptRecord>` | `com.onestep.ai.videoletter` & `mediapipe-client` | 표정 불일치 부위 단서(`RAISE_MOUTH_CORNERS` 등 7종), 발화 중 피크 표정 신뢰도·비율, 4가지 실패 유형별 순차 MP3 코칭 클립(`feedbackAudios[]`), 누적 오답 상세 이력(`attemptLogs[]`) | 영상편지 방식 ① + 피크-윈도우 + `0ms` 캐시 코칭 + 7단계 성장 리포트 연계 | FE는 `feedbackAudios[]` 재생 시 `NF1307`에 따라 **볼륨 50% 이하** 유지 |
 | 27 | 경량 RAG 엔진 | `RagDocumentInput`, `DefaultRagCatalog`, `LightweightRagSelector` | Record / `@Component` | `com.onestep.ai.rag` | BE 전달 `rag_documents` 또는 내장 12건 카탈로그에서 3단계 우선순위(`장소+기술 > 공통+기술 > 장소/감정 보충`)로 2~3건 선별 | 외부 Vector DB 없이 일관된 2~3건 훈련 근거 주입 | BE가 `ragDocuments`를 비워 보내도 `DefaultRagCatalog` 12건으로 자동 동작 |
 | 28 | 주제 추천/요약 엔진 | `TopicCandidate`, `ChildProfileContext`, `TopicRecommendationEngine` | Records / `@Component` | `com.onestep.ai.topic` | 3중 편향 방지 스케줄러(연속 방지 + 커스텀 40% 상한 + 빈도 감쇠/약점 보정) 및 개인화 컨텍스트 보관 | 보호자 커스텀 우선 학습과 5감정 균형 동시 달성 | `topic` 단건 지정 시 그대로 존중, `candidateTopics` 전달 시 가중치 추천 |
 | 29 | HTTP API / DTO | `POST /api/ai/topics/summarize` (`TopicController`, `TopicPromptSummarizerService`, `TopicSummarizeRequest`, `TopicSummarizeResponse`) | REST / Service / Records | `com.onestep.ai.topic` | 보호자 자유 프롬프트를 `gpt-6-luna`(1cr)로 `title`, `npcEmotion`, `situation`, `targetSkill`, `difficulty` 구조화(위험 발화 시 선차단) | 보호자 주제 입력 방식(폼 vs 자유 프롬프트) 모두 호환 | 선택 API이며 미호출 시에도 기존 `practice_topics` 흐름 영향 없음 |
 | 30 | HTTP API / DTO | `POST /api/ai/dialogue/sessions/draft`, `/{sessionId}/refine`, `/{sessionId}/next-turn`, `DELETE /{sessionId}/draft` (`DialogueController`, `CreateDraftRequest/Response`, `RefineTurnRequest/Response`, `NextTurnRequest/Response`) | REST / Records | `com.onestep.ai.dialogue` | 방안 D 기반 세션 시작(4턴 Draft 캐시+1턴 반환), 오답/모름 `0ms` 반응+비동기 리파인, 정답 시 다음 턴 즉시 전환, 캐시 정리 | BE(`:8080`) ↔ AI(`:8081`) DB 없는 순수 HTTP 연동 규격 | BE는 정답 채점을 위해 받은 `choices[].isCorrect`를 FE 응답 전 제거 권장 |
-| 31 | 방안 D 핵심 컴포넌트 | `SessionDraftCache`, `DialoguePromptBuilder`, `DialogueDraftValidator`, `DialogueSessionService` | `@Component` / `@Service` | `com.onestep.ai.dialogue` | Caffeine TTL 30분 캐시, System/User 분리 프롬프트, 압축 3턴+`closingLine`↔Full 4턴 듀얼 파서·조립기, 비동기 리파인 엔진 | `gpt-4.1` 출력 토큰 50% 절감(2.35~3.40초 달성) 및 `'잘 모르겠어'`·4턴 선택지 서버 일관 조립 | 압축 JSON은 AI 내부-OpenAI 간 전송 포맷이며, `SessionDialogueDraft`/BE 응답은 기존 4턴 스키마 유지 |
+| 31 | 방안 D 핵심 컴포넌트 | `SessionDraftCache`, `DialoguePromptBuilder`, `DialogueDraftValidator`, `DialogueSessionService` | `@Component` / `@Service` | `com.onestep.ai.dialogue` | Caffeine TTL 60분 캐시(영상편지 연계 위해 연장), System/User 분리 프롬프트, 압축 3턴+`closingLine`↔Full 4턴 듀얼 파서·조립기, 비동기 리파인 엔진 | `gpt-4.1` 출력 토큰 50% 절감(2.35~3.40초 달성) 및 `'잘 모르겠어'`·4턴 선택지 서버 일관 조립 | 압축 JSON은 AI 내부-OpenAI 간 전송 포맷이며, `SessionDialogueDraft`/BE 응답은 기존 4턴 스키마 유지 |
+| 32 | 임상 타이밍 상수 | `ChildLevelTimings` (`forCommLevel`) / JS `getLevelTimings` | Record / JS Function | `com.onestep.ai.common.model` & `mediapipe-client/src/voiceActivityDetector.js` | `comm_level` 1/2/3별 `dialogueTransitionDelayMs`(6000/4500/3500), `vadSilenceEndMs`(4500/3500/3000), `noResponseThresholdMs`(15000/12000/10000), `preSpeechBufferMs`(2000), `minSpeechMs`(200) 1:1 통일 | 한국어 발달·지적·경계선 지능 아동의 발화 대기 및 읽기 속도 편차 반영 | Java·JS 양쪽 수치를 항상 1:1 동일하게 유지 |
+| 33 | HTTP API / 캐시 | `POST /api/ai/video-letter/sessions/{sessionId}/prepare`, `GET /coaching-pack` (`CoachingAudioCache`, `PrepareVideoLetterRequest/Response`) | REST / `@Component` / Records | `com.onestep.ai.videoletter` | 전환 예고(`SCR-SES-002`) 시 앞선 대화 시나리오(`SessionDraftCache`) 연동 NPC 인사 음성 `0ms` 반환 + 말하기 힌트/성공 축하 백그라운드 합성 + 전역 8종 코칭 MP3 제공 | `gpt-4o-mini-tts` 실시간 지연(약 2.4초)을 영상편지 진입 전에 제거 | BE는 `VIDEO_LETTER` 선택 시 `DELETE .../draft`를 먼저 지우지 말고 영상편지 완료 후 호출 권장 |
+| 34 | HTTP API / 판정 | `POST /api/ai/video-letter/evaluate`, `evaluate-audio`, `GET /sessions/{id}/summary` (`VideoLetterController`, `VideoLetterService`, `VideoLetterSessionTracker`, `WhisperSttClient`, `OpenAiTtsClient`) | REST / `@Service` / Clients | `com.onestep.ai.videoletter` | `whisper-1` 메모리 STT + `SafetyGuardService` 선검사 + Tier-1 `0ms` 공감 키워드/Tier-2 `gpt-4.1` `jsonMode=true` 판정 + 4분기 캐시 TTS 코칭 + 세션별 오답 누적 요약 | 방식 ① 통합 판정 및 평균 `1.74s` 저지연 달성, 오답 세부 원인 기록(`F1314` 리포트 연동) | `/evaluate-audio`는 `multipart/form-data`(`metadata` JSON 파트 + `audio` 파일 파트) 수신 |
+| 35 | 브라우저 AI 패키지 | `@onestep/mediapipe-client` (`emotionClassifier`, `eyeContactTracker`, `voiceActivityDetector`, `useVideoLetterAi`) | ES Module Package (`Node 22` & Browser) | `mediapipe-client/` | 52 Blendshape 5감정+캘리브레이션+EMA, 홍채 눈맞춤, 발화 직전 2.0초 버퍼+피크-윈도우 표정 판정, 핸즈프리 VAD(`isNpcSpeaking` 에코 차단), 볼륨 `<=50%` 순차 코칭 재생 + **임상 지표(`speechStartLatencyMs`, `speechDurationMs`, `targetMatchedDurationMs`, `facePresenceRatio`, `lowVolumeDetected`, `emotionScores`)** | 아동 조작 최소화(말하기 버튼 제거), `NF1305` 영상 미전송 보장, 상담사/부모 리포트 근거 데이터 자동 산출 | FE(`Vue 3`) 저장소에 패키지로 그대로 복사/연결 가능 |
+| 36 | HTTP API / 캐시 정리 | `DELETE /api/ai/video-letter/sessions/{sessionId}/cache` | REST (`VideoLetterController`) | `com.onestep.ai.videoletter` | 리포트 생성 완료·세션 종료 시 `CoachingAudioCache` 및 `VideoLetterSessionTracker` 메모리 캐시 즉시 정리 (`204 No Content`) | 리포트가 tracker 백업 이력을 읽을 수 있도록 유지한 뒤 안전 정리 | BE는 `POST /api/ai/reports/generate` 호출 완료 후 정리 권장 |
+| 37 | ERD 정합 보정 & 임상 확장 | `isExpressionOk`/`isSpeechOk` `Boolean NULL`, `episodeSummary`, `responseLatencyMs`, `lowVolumeDetected`, `facePresenceRatio`, `speechWordCount` | Boxed `Boolean` / `Integer` / `Double` / `String` | `videoletter/*`, `dialogue/*`, `topic/ChildProfileContext` | 예외(`NO_FACE`/`NO_RESPONSE`) 시 미판정 항목 `NULL` 유지, `confidence`/`eyeContactRatio` 범위 클램핑(`0~1`/`0~100`), `child_learning_profiles` 2군 5필드 순환 연결, 반응 잠복기/음량/얼굴이탈 Optional 수집 | 기존 ERD v5 12테이블을 전혀 수정하지 않으면서 통계 왜곡 방지 및 임상 보고서 근거 보강 | 모두 Optional/하위호환 생성자 유지로 미전달 시 무중단 |
+| 38 | HTTP API / 리포트 DTO | `POST /api/ai/reports/generate` (`ReportController`, `ReportGenerateRequest/Response`, `ClinicalMetricsSummary`, `GrowthReportDetail`, `UpdatedLearningProfile`) | REST / Records | `com.onestep.ai.report` | BE 집계(7~9번 테이블·`guardian_alerts`) + `VideoLetterSessionTracker` + 경량 RAG를 결합해 완성형 한국어 보고서(`summary`, `homeMission`), 구조화 6영역, 차기 계획, `child_learning_profiles` 8필드 스냅샷 반환 | 상담사(SOAP·촉구·수용/표현 격차·안전)와 보호자(강점·쉬운 가정 미션) 동시 충족 + 기존 `guardian_reports` 2컬럼 무수정 저장 | LLM 실패 시에도 템플릿 채움 + `status=FAILED` / `retryRecommended=true` 반환 |
+| 39 | 리포트 엔진 & 타임아웃 설정 | `ClinicalMetricsAnalyzer`, `ReportPromptBuilder`, `ReportResponseParser`, `ReportMarkdownFormatter`, `GrowthReportService`, `AI_REPORT_TIMEOUT_SECONDS` | `@Component` / `@Service` / `int`(`60`) | `com.onestep.ai.report`, `GmsAiProperties` | Java 0ms 결정론적 지표·촉구·격차 사전 산출 + 비낙인 JSON 검증 + 한국 아동발달센터 SOAP 포맷팅 + 리포트 전용 60초 타임아웃 분리 | LLM 수치 오산(Hallucination) 차단 및 실시간 10초 제한과 비동기 리포트 생성 시간 분리 | `AI_REPORT_MODEL=gpt-6-astra` (`jsonMode=true`) · `60초` 확정 |
 
 ---
 
@@ -442,6 +462,7 @@ CREATE TABLE child_learning_profiles (
   - 신규 메인(21): `rag/*`(3: `RagDocumentInput`, `DefaultRagCatalog`, `LightweightRagSelector`), `topic/*`(7: `TopicCandidate`, `ChildProfileContext`, `TopicRecommendationEngine`, `TopicSummarizeRequest`, `TopicSummarizeResponse`, `TopicPromptSummarizerService`, `TopicController`), `dialogue/*`(11: `CreateDraftRequest`, `CreateDraftResponse`, `RefineTurnRequest`, `RefineTurnResponse`, `NextTurnRequest`, `NextTurnResponse`, `SessionDraftCache`, `DialoguePromptBuilder`, `DialogueDraftValidator`, `DialogueSessionService`, `DialogueController`)
   - 신규 테스트(8): `LightweightRagSelectorTest`, `TopicRecommendationEngineTest`, `TopicControllerTest`, `DialogueDraftValidatorTest`, `DialogueSessionServiceTest`, `DialogueControllerTest`, `DialogueLiveQualityTest`, `DialogueLatencyBenchmarkTest`
   - 수정(6): `.env.example`, `application.yml`, `GmsAiProperties.java`, `GmsAiConfig.java` (`AI_CHAT_MODEL=gpt-4.1`, `jsonMode=true`), `AiHealthControllerTest.java`
+  - **임상·안정성 후속 보강 (2026-12-16)**: `ChildLevelTimings`(`comm_level` 1/2/3별 `6.0/4.5/3.5s` 전환 권장), `SessionDraftCache` TTL `30분 → 60분` 연장, `DialogueSessionService` 장소 일치 Fallback 강화, `bakery-default.json` 직관적 힌트 보강, `SafetyGuardService` LLM 분류기 타임아웃 `3s → 5s`, `StabilizingMessageCatalog` 2문장 가독성 개선 반영.
 - **실측·테스트 검증 결과**:
   - 단위·HTTP 통합 테스트 (`./gradlew test --no-daemon --rerun-tasks`, `mock-enabled=true`): **77/77 PASS** (0 실패, 경고 0건 / 라이브 3종 skipped)
   - 최종 실서버 E2E 검증 (`DialogueLiveQualityTest` — `-DrunLiveTests=true`):
@@ -452,21 +473,93 @@ CREATE TABLE child_learning_profiles (
   - 로컬 `.env`에서 `AI_CHAT_MODEL=gpt-4.1`로 맞추면 실서버 동작 시 기본값과 일치합니다.
   - BE는 `places.default_content`와 `rag_documents`를 함께 넘기거나 생략해도 AI 서버가 내장 기본값(`DefaultRagCatalog`, `FallbackContentLoader`)으로 무중단 대응합니다.
 
-### [6단계] WBS 4.5.1, 4.5.2, 4.5.4, 4.5.5 — 영상편지 AI 파이프라인
+### [6단계] WBS 4.5.1, 4.5.2, 4.5.4, 4.5.5 — 영상편지 AI 파이프라인 **(완료, 2026-12-16)**
 - **관련 요구사항 / WBS**: F1325, F1326, F1327, F1328, NF1304, NF1305 / WBS 4.5.1, 4.5.2, 4.5.4, 4.5.5
-- **선택한 기술·방식 (What)**: *(6단계 승인 후 기록)*
-- **대안 비교 및 선택 이유 (Why & Trade-offs)**: *(6단계 승인 후 기록)*
-- **구현 방식 및 데이터 흐름 (How)**: *(6단계 승인 후 기록)*
-- **생성·수정 파일 및 의존성**: *(6단계 승인 후 기록)*
-- **병합 시 유의사항**: *(6단계 승인 후 기록)*
+- **선택한 기술·방식 (What)**:
+  - **영상편지 통합 백엔드 (`com.onestep.ai.videoletter`, 15파일)**:
+    - ① **예외 & 안전 선검사**: `NO_FACE`/`NO_RESPONSE` (`F1329`) 즉시 처리 → `whisper-1` 메모리 STT → `SafetyGuardService` (`F1330`) 위험 발화 사전 차단
+    - ② **2계층 하이브리드 공감 발화 판정 (`AI_EVAL_MODEL=gpt-4.1`, `jsonMode=true`)**: 명확한 감정·공감 표현은 `Tier-1` `0ms` 키워드 판정, 애매한 발화만 `Tier-2` `gpt-4.1` 초경량 2필드 JSON 판정
+    - ③ **`0ms` 캐시 기반 4분기 음성 코칭 (`CoachingAudioCache` + `OpenAiTtsClient`)**: 전역 고정 표정 보정 6종 + 칭찬 브릿지 2종(영구 캐시) + `SCR-SES-002` 시나리오 연동 인사·말하기 힌트·축하 음성 3종 사전 합성
+    - ④ **오답 누적 이력 추적 (`VideoLetterSessionTracker`)**: 총 오답/표정 오답/발화 오답 카운트 + 시도별 혼동 감정·실제 발화 누적 기록 (`GET /sessions/{id}/summary`로 7단계 리포트 연동)
+  - **브라우저 AI 모듈 (`mediapipe-client/`, 8파일)**:
+    - 5감정 Blendshape 분류 + 정면 중립 캘리브레이션 + EMA 스무딩 + 부위별 `expressionCue` 추출
+    - NPC 방향(`LEFT`/`RIGHT`/`TOP`/`BOTTOM`/`CENTER`) 기준 홍채 눈맞춤 비율(`0~100%`) + 발화 직전 `2.0초` 버퍼 + 피크-윈도우 표정 판정
+    - **아동 조작 최소화 핸즈프리 VAD**: 주변 소음 500ms 보정 + `isNpcSpeaking` 에코 차단 + `comm_level`별 침묵 종료(`4.5s/3.5s/3.0s`) & 무응답(`15s/12s/10s`) 자동 감지 (`SCR-SES-002` 수락/거절 버튼은 명시적 수동 유지)
+- **대안 비교 및 선택 이유 (Why & Trade-offs — 실제 SSAFY GMS 벤치마크 근거)**:
+  - **핸즈프리 VAD + 피크-윈도우 (vs 말하기 버튼 누름 + 2.5초 표정 유지)**: 지적·경계선 지능 아동이 말하기 버튼을 누른 채 표정을 2.5초 유지하며 동시에 발화하는 이중 과제 부담을 제거. 말할 때 입이 움직여 표정 점수가 잠깐 흔들려도 발화 직전 2초 버퍼 + 피크(`>=0.55 & >=30%` 또는 `>=400ms`)로 자연스러운 성공 인정.
+  - **`CoachingAudioCache` 사전 합성 (vs 실패 후 매번 TTS 합성)**: 실측 `gpt-4o-mini-tts` 1회 합성은 `2,445ms`(`96000 bytes` MP3) 소요되어 피드백이 2.5초 이상 늦어지므로, 전환 예고 카드(`SCR-SES-002`) 대기 시간에 사전 합성하여 실패 즉시 `0ms`로 코칭 재생.
+  - **Tier-2 판정 모델 비교 실측 (`VideoLetterEvalBenchmarkTest`, `-DrunLiveTests=true`)**:
+    - **`gpt-4.1` (16cr, 확정)**: 공감 발화 `2,009ms`(`true`), 주제 이탈 `1,475ms`(`false`), **평균 `1.74s`** · 2/2 정확 판정
+    - `gpt-4o-mini` (2cr): 공감 `3,354ms`, 이탈 `1,220ms`, 평균 `2.29s`
+    - `gpt-6-luna` (1cr): 공감 `2,512ms`, 이탈 `2,663ms`, 평균 `2.59s`
+    - 따라서 5단계와 동일하게 `gpt-4.1` (`jsonMode=true`)로 통일하여 추론 지연 스파이크 없이 평균 `1.74s`를 확보하고, 75% 수준의 명확한 발화는 Tier-1 `0ms`로 처리해 크레딧도 절감.
+- **구현 방식 및 데이터 흐름 (How)**:
+  - `SCR-SES-002` 진입(`POST /prepare` + `GET /coaching-pack` + `preloadFaceLandmarker()`) → 아동이 수락 버튼 클릭 → `SCR-SES-003` 진입 즉시 `greetingClip` 자동 재생(재생 중 VAD 정지) → 핸즈프리 발화 시작/침묵 종료 → `/evaluate-audio` (또는 `/evaluate`) 호출 → 성공 시 `celebrateClip` + 종료 애니메이션 / 실패 시 `failureReason`(표정만 오답, 말만 오답, 둘 다 오답)에 따른 `feedbackAudios[]` 순차 재생(`<=50%` 볼륨) → `2회` 실패 시 모범 답안 제시 후 `3회` 따라 하기 안내.
+- **생성·수정 파일 및 의존성**:
+  - Java 메인(16): `common/model/ChildLevelTimings.java`, `videoletter/*`(15: `ExpressionCue`, `VideoLetterFailureReason`, `FeedbackAudioClip`, `VideoLetterAttemptRecord`, `VideoLetterSessionTracker`, `PrepareVideoLetterRequest`, `PrepareVideoLetterResponse`, `CoachingAudioCache`, `WhisperSttClient`, `OpenAiTtsClient`, `VideoLetterPromptBuilder`, `VideoLetterResponseParser`, `VideoLetterEvaluateRequest`, `VideoLetterEvaluateResponse`, `VideoLetterService`, `VideoLetterController`)
+  - Java 테스트(3): `VideoLetterServiceTest`, `VideoLetterControllerTest`, `VideoLetterEvalBenchmarkTest`
+  - FE 모듈(`mediapipe-client/`, 8): `package.json`, `README.md`, `src/types.js`, `src/emotionClassifier.js`, `src/eyeContactTracker.js`, `src/voiceActivityDetector.js`, `src/useVideoLetterAi.js`, `tests/videoLetterAi.test.js`
+  - 수정(5): `.env.example`, `application.yml`, `GmsAiProperties.java`, `GmsAiConfig.java`(`AI_EVAL_MODEL=gpt-4.1`, `jsonMode=true`), `AiHealthControllerTest.java`
+- **실측·테스트 검증 결과**:
+  - Browser/Node 모듈 테스트 (`node --test tests/videoLetterAi.test.js`): **6/6 PASS** (`52.68ms`)
+  - Java 단위·HTTP 통합 테스트 (`./gradlew test --no-daemon --rerun-tasks`): **82/82 PASS** (0 실패, 경고 0건 / 라이브 4종 skipped)
+  - 실서버 GMS 검증: `gpt-4o-mini-tts` 2,445ms(96KB MP3) 확인 + `VideoLetterEvalBenchmarkTest` `gpt-4.1` 평균 `1.74s` 2/2 정확 판정
+- **병합 시 유의사항**:
+  - 로컬 `.env`에 `AI_EVAL_MODEL=gpt-4.1`을 설정하면 실서버 기본값과 일치합니다.
+  - BE는 `4턴 → VIDEO_LETTER` 선택 시 `DELETE /api/ai/dialogue/sessions/{id}/draft`를 호출하지 말고 `POST /api/ai/video-letter/sessions/{id}/prepare`를 먼저 호출한 뒤, 영상편지 종료(`DONE`) 시 캐시를 정리해야 시나리오 맞춤 인사·모범 말하기 힌트가 유지됩니다.
+  - `SCR-SES-002`는 자동 전환 없이 아동이 수락/거절 버튼을 누를 때까지 유지합니다.
 
-### [7단계] WBS 4.7.1 — AI 성장 리포트 생성
-- **관련 요구사항 / WBS**: F1314 / WBS 4.7.1
-- **선택한 기술·방식 (What)**: *(7단계 승인 후 기록)*
-- **대안 비교 및 선택 이유 (Why & Trade-offs)**: *(7단계 승인 후 기록)*
-- **구현 방식 및 데이터 흐름 (How)**: *(7단계 승인 후 기록)*
-- **생성·수정 파일 및 의존성**: *(7단계 승인 후 기록)*
-- **병합 시 유의사항**: *(7단계 승인 후 기록)*
+### [7단계] WBS 4.7.1 — AI 성장 리포트 생성 + 1~6단계 ERD 정합 보완 **(완료, 2026-12-16)**
+- **관련 요구사항 / WBS**: F1314 / WBS 4.7.1 (+ 1~6단계 ERD v5 매핑 검증 및 임상 데이터 수집 보강)
+- **선택한 기술·방식 (What)**:
+  - **한국 아동발달센터 표준 기반 리포트 구조 (`com.onestep.ai.report`, 11파일)**:
+    - 실제 국내 언어발달센터·사회성 그룹치료 경과보고서의 **SOAP(O 객관적 수행 / A 임상 소견 / P 차기·가정연계 계획)** 및 **강점 우선(Strengths-First) · 비낙인 원칙** 적용
+    - ① 회기 개요 및 보호자 강점 요약 → ② 수용·사회인지(짧은 대화 1~3턴, `'잘 모르겠어'`와 오답 분리, 촉구 수준 5단계) & 표현·화용·비언어(영상편지 1~3차, 표정/눈맞춤 추이, 실제 발화·어절 수·발화 개시 잠복기) → ③ 상담사·언어재활사용 임상 종합 소견(수용 vs 표현 격차 5분류, 혼동 감정 패턴, 인지 부하/주의집중 해석) → ④ 안전·정서 관찰 보고(`guardian_alerts` 통합) → ⑤ 차기 회기 중재 방향 → ⑥ RAG 기반 비중복 가정연계 지도계획 2종(핵심 10분 + 일상 5분 + 부모님 대화 예시 스크립트) → ⑦ `child_learning_profiles` 8필드 스냅샷 갱신 객체(`UpdatedLearningProfile`)
+  - **확정 모델 & 타임아웃 (`AI_REPORT_MODEL=gpt-6-astra`, `AI_REPORT_TIMEOUT_SECONDS=60`, `jsonMode=true`)**: 실시간 대화(`10초`)와 분리해 비동기 생성의 안정성 확보
+  - **기존 ERD v5 무변경(0건 수정) · 매핑 허점 7건 보완 및 임상 Optional 지표 확장**:
+    - `NO_FACE`/`NO_RESPONSE` 시 `isExpressionOk`/`isSpeechOk`를 `BOOLEAN NULL` 규약에 맞춰 `null` 유지(통계 왜곡 제거), `confidence`(`0~1`)·`eyeContactRatio`(`0~100`) 범위 클램핑
+    - `VideoLetterEvaluateResponse` 최상위에 `peakConfidence`·`targetMatchRatio` 노출, `CreateDraftResponse`에 `episodeSummary` 추가, `ChildProfileContext`에 `child_learning_profiles` 2군 5필드 연결 + 프롬프트 반영
+    - `mediapipe-client/`·요청 DTO에 `responseLatencyMs`, `speechStartLatencyMs`, `speechDurationMs`, `targetMatchedDurationMs`, `facePresenceRatio`, `lowVolumeDetected`, `emotionScores` Optional 수집 추가(기존 테이블 무변경)
+- **실측 모델 비교 (`ReportModelBenchmarkTest`, `-DrunLiveTests=true`, 동일 아동 회기 기준)**:
+
+| 모델 (크레딧) | `jsonMode` | 소요 시간 | JSON 검증 | `summary` / `homeMission` 길이 | 임상·부모 보고서 특징 비교 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`gpt-4.1`** (`16cr`) | `true` | **`17,573ms`** | PASS | `2,324자` / `442자` | 가장 빠르고 16cr로 경제적. 수치 요약은 정확하나 `homeMission`이 간략하고 `comm_level` 대기시간 권장이 다소 일반적(잠복기 5.15s 상황에서 3초 권장 출력) |
+| **`gpt-6.1-sol`** (`20cr`) | `false` *(API가 `json_object` 미지원 → 텍스트 JSON 폴백)* | **`39,403ms`** | PASS | `3,127자` / `896자` | `VOICE_COACHED_2ND` vs 독립 수행 구분, 기록 범위 한계 명시, 잠복기 반영 "최소 5초 대기", 아이 작품 대신 부모 블록 무너뜨리기 가정 미션 등 임상 엄밀도 우수 *(단 `reportModel` 빈을 `jsonMode=false`로 조정 필요)* |
+| **`gpt-6-astra`** (`100cr`, **확정**) | `true` | **`41,300ms`** | PASS | **`3,357자` / `954자`** | **최고 임상 완성도**: 수용/표현 세부 지원도 분리, 단일 회기·자동 인식값 과해석 경계, 잠복기 5150ms 반영 6초 대기 제언, 직전 미션 중복 회피 + 눈맞춤·표정 비강요 원칙 반영한 실전형 인형극·일상 대화 미션 생성 *(안정성 확보 위해 타임아웃 `60초` 확정)* |
+- **구현 방식 및 데이터 흐름 (How)**:
+  - `POST /api/ai/reports/generate`: `ClinicalMetricsAnalyzer`가 BE 전달 7~9번 집계 + `VideoLetterSessionTracker` 백업 + 안전 알림을 `0ms`로 결정론적 사전 계산 → `LightweightRagSelector`가 약한 감정·기술 기준 `rag_documents` 2~3건 선별 → LLM 호출(실패 시 1회 재시도 후 안전 템플릿 + `status=FAILED`, `retryRecommended=true`) → `ReportMarkdownFormatter`로 기존 `summary`/`home_mission` 포맷 조립 반환.
+- **생성·수정 파일 및 의존성**:
+  - 신규(15): `common/model/SessionStatus.java`, `ReportStatus.java`, `report/*` 11파일(`ReportGenerateRequest`, `ClinicalMetricsSummary`, `UpdatedLearningProfile`, `GrowthReportDetail`, `ReportGenerateResponse`, `ClinicalMetricsAnalyzer`, `ReportPromptBuilder`, `ReportResponseParser`, `ReportMarkdownFormatter`, `GrowthReportService`, `ReportController`) + 테스트 4파일(`ClinicalMetricsAnalyzerTest`, `GrowthReportServiceTest`, `ReportControllerTest`, `ReportModelBenchmarkTest`)
+  - 수정(19): `.env.example`, `application.yml`, `GmsAiProperties.java`, `GmsAiConfig.java`, `AiHealthController.java`, `ChildProfileContext.java`, `CreateDraftResponse.java`, `DialogueSessionService.java`, `DialoguePromptBuilder.java`, `RefineTurnRequest.java`, `NextTurnRequest.java`, `VideoLetterAttemptRecord.java`, `VideoLetterSessionTracker.java`, `VideoLetterEvaluateRequest.java`, `VideoLetterEvaluateResponse.java`, `VideoLetterService.java`, `CoachingAudioCache.java`, `VideoLetterController.java`, `mediapipe-client/src/{voiceActivityDetector,eyeContactTracker,useVideoLetterAi}.js` + 테스트 7파일(`SafetyInputGuardrailTest`, `SafetyDataset30Test`, `DialogueSessionServiceTest`, `VideoLetterServiceTest`, `AiHealthControllerTest`, `AiResilientExecutorTest`, `videoLetterAi.test.js`)
+- **실측·테스트 검증 결과**:
+  - Browser/Node 모듈 (`node --test tests/videoLetterAi.test.js`): **6/6 PASS** (`51.18ms`)
+  - Java 단위·HTTP 통합 (`./gradlew test --no-daemon --rerun-tasks`): **86/86 PASS** (0 실패, 경고 0건 / 라이브 5종 skipped)
+  - 실서버 3모델 비교 (`ReportModelBenchmarkTest`): `gpt-4.1`(17.6s)·`gpt-6.1-sol`(39.4s)·`gpt-6-astra`(41.3s) 모두 유효 리포트 생성 PASS
+- **병합 시 유의사항**:
+  - 기존 ERD 12테이블 수정 0건(`summary`·`home_mission` 2컬럼에 완성형 보고서 그대로 저장 가능). BE SQL 집계 시 `'잘 모르겠어'`(`is_unknown=true`) 행을 오답률 모수에서 제외하고, `video_letter_attempts` `NO_FACE`/`NO_RESPONSE`는 `is_expression_ok`/`is_speech_ok = NULL`로 저장해야 리포트 수치가 일치함.
+  - 리포트 생성 완료 후 BE는 `DELETE /api/ai/video-letter/sessions/{id}/cache`와 `DELETE /api/ai/dialogue/sessions/{id}/draft`로 AI 서버 메모리 캐시를 정리.
+
+### [8단계] WBS 5.1, 5.2 — 전 주기 통합 검증 및 최종 기능명세서 작성 **(완료, 2026-12-16)**
+- **관련 요구사항 / WBS**: MVP AI 전체 (`F1301`, `F1310`, `F1314`, `F1324`, `F1325~F1330`, `NF1303~NF1308`) / WBS 5.1, 5.2
+- **수행 내용 (What & How)**:
+  - **전 주기 HTTP E2E 통합 테스트 (`OneStepAiEndToEndIntegrationTest.java`)**: `GET /health` → `POST /topics/summarize` → `POST /safety/check` → `POST /dialogue/sessions/draft` → `/refine` → `/next-turn` 1~4턴 → `GET /coaching-pack` & `POST /prepare` → `POST /evaluate`(클램핑·코칭) → `POST /evaluate-audio`(멀티파트 성공) → `GET /summary` → `POST /reports/generate` → `DELETE /video-letter/.../cache` & `DELETE /dialogue/.../draft` → 정리 확인까지 12단계를 실제 Spring Boot HTTP 서버에서 검증.
+  - **FE 연동 가이드 최신화 (`mediapipe-client/README.md`)**: 핸즈프리 VAD, `SCR-SES-002` 수동 버튼 유지, `comm_level` 1~3 타이밍표, 임상 확장 필드 동기화.
+  - **팀원 공유·발표용 최종 기능명세서 작성 ([AI_FUNCTIONAL_SPEC.md](file:///Users/ryuheebaek/projects/oneSetp/docs/ai/AI_FUNCTIONAL_SPEC.md))**: AI 아키텍처, 모델 6종 선택 근거, F/NF 매핑표, REST API 15종 전체 명세, FE 연동 가이드, ERD v5 정합 체크리스트, 실행·테스트 절차 정리.
+- **최종 테스트 통과 현황**:
+  - `./gradlew test --no-daemon --rerun-tasks`: **97/97 PASS** (`OneStepAiEndToEndIntegrationTest` + `ponytail-audit` + 교차검증 보완 단위/통합 테스트 포함, 실패 0, 경고 0 / 옵트인 라이브 5종 skipped)
+  - `node --test tests/videoLetterAi.test.js`: **7/7 PASS** (`52.90ms`)
+  - 실서버 라이브 재검증: `GmsLiveSmokeTest` (`3,507ms`, `fallback=false`), `DialogueLiveQualityTest` (`gpt-4.1` Draft `3,550ms`, 주제 요약 `4,212ms`, 오답 리파인 `1ms`) PASS; 벤치마크 3종(`DialogueLatencyBenchmarkTest`, `VideoLetterEvalBenchmarkTest`, `ReportModelBenchmarkTest`) 사전 실측 PASS.
+- **교차검증 불일치 4건 추가 보완 (2026-12-16)**:
+  - **`F1329` #2**: `VideoLetterService.buildAndRecordExceptionResponse`에서 `NO_RESPONSE` 발생 시 `showModelAnswer=true`, 모범 표정 가이드·모범 발화(`modelAnswerExpressionGuide`, `modelAnswerSpeech`) + 격려 메시지(`npcReaction`) 반환하도록 수정 (`isSpeechOk=null`·오답 미산입 규약 유지).
+  - **`F1326` #2**: `CoachingAudioCache.getSpeechRetryNudgeClip` + `VideoLetterService` 분기로 **1차 실패(`attemptNo=1`) 시 `SPEECH_RETRY_NUDGE` 비스포일러 재도전 음성/대사**를 사용하고, **2차 실패(`attemptNo=2`) 시에만 `SCENARIO_SPEECH_HINT` + 모범 답안**을 노출하도록 분리.
+  - **`F1310` #2·#7**: `playground-default.json`·`bakery-default.json` 전 턴 1문장 통일, `FallbackContentLoader` `comm_level` 1~3 자동 적응 + `DialogueDraftValidator` 문장 수(`<=2`)·어절 수(`L1<=4 / L2<=7 / L3<=10`) 검증 보강.
+  - **문서 정합성**: `AI_FUNCTIONAL_SPEC.md`, `learning-content-spec.md`, `AI_DEV_SPEC_LOG.md` 상호 일치 동기화.
+- **`ponytail-audit` 품질·부하·보안 하드닝 추가 반영 (의도된 설계 #12, #14, #15 제외 12건 전부 수정)**:
+  - **부하/동시성(#1, #7, #13)**: `aiAsyncExecutor` Java 21 가상 스레드 전환(스레드 풀 데드락 제거), `CoachingAudioCache` 전역 캐시 `computeIfAbsent` 싱글플라이트 & `prepareSession` 인사 외 힌트/축하 진정한 비동기 처리, `FallbackContentLoader` classpath 캐싱
+  - **안전/보안(#2, #4, #6, #8)**: `SafetyGuardService` Tier-2 `risk=true` 시 Fail-Closed(`ANXIETY` 폴백), `POST /api/ai/health/prompt-test` 고정 1줄 프롬프트 제한, `DialogueSessionService` 비동기 리파인 `comm_level` 글자수 제한 추가, `TopicPromptSummarizerService` LangChain4j `AiServices` + `SafetyInputGuardrail` 실연동
+  - **연동/기능(#3, #5, #9, #10, #11)**: `mediapipe-client` NPC 발화 중 무응답 타이머 제외 및 `NO_RESPONSE` 시 버퍼/오디오 초기화, `application.yml` 멀티파트 `10MB/12MB` 상향 + `GlobalApiExceptionHandler`(400/413/500 JSON), `DefaultRagCatalog` 12건 `[가정 연계 활동]` 보강, 미사용 `spring-boot-starter-validation`·`buildDraftPrompt` 제거 및 `EmotionType`·`stripMarkdownFence` 공통화, 위험 분기 단위 테스트 8건 추가
+- **FE 병합 후 남은 현장 검수 2건**: `NF1304`(실웹캠 5감정×20장 정확도 ≥70%), `NF1305`(Chrome DevTools Network 탭 원본 영상 미전송 캡처).
 
 ---
 
@@ -478,8 +571,7 @@ CREATE TABLE child_learning_profiles (
 | 라이브러리 / 패키지 | 버전 | 용도 | 비고 |
 | :--- | :--- | :--- | :--- |
 | `org.springframework.boot:spring-boot-starter-webmvc` | `4.1.3` (Boot 관리) | 독립 AI 서버 HTTP REST API (`Jackson 3` 포함) | 포트 `8081` |
-| `org.springframework.boot:spring-boot-starter-restclient` | `4.1.3` (Boot 관리) | `RestClient` 기반 `whisper-1` 멀티파트 STT 호출 | 6단계 사용 |
-| `org.springframework.boot:spring-boot-starter-validation` | `4.1.3` (Boot 관리) | 요청 DTO 유효성 검증 (`@Valid`) | |
+| `org.springframework.boot:spring-boot-starter-restclient` | `4.1.3` (Boot 관리) | `RestClient` 기반 `whisper-1` 멀티파트 STT 호출 (`10MB` 상한 설정) | 6단계 사용 |
 | `dev.langchain4j:langchain4j` | `1.25.0` | `ChatModel`, `OutputGuardrail`/`InputGuardrail`, `@AiService` | Core GA |
 | `dev.langchain4j:langchain4j-open-ai` | `1.25.0` | OpenAI 호환 `OpenAiChatModel` (SSAFY GMS `baseUrl` 지정) | Core GA |
 | `com.github.ben-manes.caffeine:caffeine` | Boot BOM 관리 | 방안 D `SessionDraftCache` 인메모리 TTL 캐시 | 5단계 사용 |
@@ -488,7 +580,7 @@ CREATE TABLE child_learning_profiles (
 ### 8.2 FE 의존성 (`mediapipe-client/`)
 | 라이브러리 / 패키지 | 버전 | 용도 | 비고 |
 | :--- | :--- | :--- | :--- |
-| `@mediapipe/tasks-vision` | 최신 안정판 *(6단계 세팅 시 고정)* | `FaceLandmarker` 표정 인식(5감정) + 홍채 눈맞춤 + 얼굴 검출 | 브라우저 내 처리(영상 미전송 `NF1305`) |
+| `@mediapipe/tasks-vision` | `^0.10.18` (peerDependency) | `FaceLandmarker` 표정 인식(5감정) + 홍채 눈맞춤 + 피크-윈도우 + 핸즈프리 VAD | 브라우저 내 처리(영상 미전송 `NF1305`), Node 22 ESM 단위 테스트(`7/7 PASS`) 검증 완료 |
 
 ### 8.3 환경변수 목록 (`.env.example` · `application.yml` 일치)
 | 환경변수명 | 사용처 | 필수 여부 | 기본값 | 설명 |
@@ -498,11 +590,12 @@ CREATE TABLE child_learning_profiles (
 | `GMS_OPENAI_BASE_URL` | AI 서버 | 선택 | `https://gms.ssafy.io/gmsapi/api.openai.com/v1` | SSAFY GMS OpenAI 프록시 Base URL |
 | `AI_CHAT_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 짧은 대화 4턴 Draft 생성 모델 (`16 Credit`, `jsonMode=true`) |
 | `AI_FAST_MODEL` | AI 서버 | 선택 | `gpt-6-luna` | 방안 D 오답 선제 리파인·프롬프트 요약 모델 |
-| `AI_EVAL_MODEL` | AI 서버 | 선택 | `gpt-6.1-sol` *(잠정 — 6단계 확정)* | 영상편지 공감 발화 판정 모델 (6단계 테스트 후 최종 확정) |
-| `AI_REPORT_MODEL` | AI 서버 | 선택 | `gpt-6-astra` | 비동기 AI 성장 리포트 모델 |
+| `AI_EVAL_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 영상편지 공감 발화 Tier-2 판정 모델 (`16 Credit`, `jsonMode=true`, 6단계 실측 평균 `1.74s` 확정) |
+| `AI_REPORT_MODEL` | AI 서버 | 선택 | `gpt-6-astra` | 비동기 AI 성장 리포트 모델 (`100 Credit`, `jsonMode=true`, 7단계 실측 41.3s 최고 임상 완성도 확정) |
 | `AI_STT_MODEL` | AI 서버 | 선택 | `whisper-1` | 영상편지 음성 인식(STT) 모델 |
 | `AI_TTS_MODEL` | AI 서버 | 선택 | `gpt-4o-mini-tts` | 영상편지 실패 시 친절한 음성 코칭(TTS) 생성 모델 (`20 Credit`) |
-| `AI_TIMEOUT_SECONDS` | AI 서버 | 선택 | `10` | LLM 호출 타임아웃(`NF1308` 10초 초과 시 Fallback) |
+| `AI_TIMEOUT_SECONDS` | AI 서버 | 선택 | `10` | 실시간 대화·판정 LLM 호출 타임아웃(`NF1308` 10초 초과 시 Fallback) |
+| `AI_REPORT_TIMEOUT_SECONDS` | AI 서버 | 선택 | `60` | 비동기 AI 성장 리포트 생성 전용 타임아웃(초) |
 | `AI_MOCK_ENABLED` | AI 서버 | 선택 | `false` | `true` 시 실제 API 호출 없이 Mock 응답 반환 (테스트용) |
 | `AI_LOG_REQUESTS` | AI 서버 | 선택 | `false` | `true` 시 LangChain4j 요청/응답 상세 로그 출력 |
 
@@ -512,14 +605,15 @@ CREATE TABLE child_learning_profiles (
 
 | ID | 검수 항목 | 합격 기준 | 상태 | 검증 일시 및 결과 요약 |
 | :--- | :--- | :--- | :--- | :--- |
-| `F1310` | 짧은 대화 생성·진행 | 고정 4턴 구조, 의사소통 1~3단계 반영, `'잘 모르겠어'` 항상 포함, 오답 시 자연스러운 힌트 | **완료 (PASS)** | 2026-12-15 `DialogueSessionServiceTest` 3/3, `DialogueControllerTest` 1/1, `DialogueLiveQualityTest` E2E PASS (`gpt-4.1` 3,401ms, 비동기 리파인 `syncReturnMs=1`, `refinedApplied=true`) |
-| `F1314` | AI 성장 리포트 생성 | 세션 종료 후 비동기 생성, 생성 중/실패 상태 및 재생성, 분석 문단 + 가정 미션 1개 이상 | 대기 | - |
-| `F1324` | AI 연습 콘텐츠 생성 | JSON 형식 검증 → 실패 시 1회 재시도 → 재실패 시 장소별 기본 콘텐츠 대체 | **완료 (PASS)** | 2026-12-15 `DialogueDraftValidatorTest` 3/3, `DialogueSessionServiceTest` (파싱/타임아웃 Fallback 검증), `LightweightRagSelectorTest` 2/2, `TopicRecommendationEngineTest` 3/3 PASS |
-| `F1325~F1326` | 영상편지 판정·NPC 반응 | 표정 + 공감 발화 판정, `"틀렸다"` 미사용, 1회 재시도 후 두 번째 실패 시 모범 답안 제시 | 대기 | - |
-| `F1327` | 표정 인식 (5감정) | 5감정 + 신뢰도 초당 10회 이상 산출, 표본(감정별 20장) 정확도 70% 이상 (`NF1304`) | 대기 | - |
-| `F1328` | 눈맞춤 비율 측정 | 시도마다 NPC 얼굴 바라본 시간 비율(0~100%) 산출 및 기록 | 대기 | - |
+| `F1310` | 짧은 대화 생성·진행 | 고정 4턴 구조, 의사소통 1~3단계 반영, `'잘 모르겠어'` 항상 포함, 오답 시 자연스러운 힌트 | **완료 (PASS)** | 2026-12-16 `DialogueSessionServiceTest` 4/4, `DialogueControllerTest` 1/1, `DialogueLiveQualityTest` E2E PASS (`gpt-4.1` Draft `3,550ms`, 비동기 리파인 `syncReturnMs=1`) |
+| `F1314` | AI 성장 리포트 생성 | 세션 종료 후 비동기 생성, 생성 중/실패 상태 및 재생성, 분석 문단 + 가정 미션 1개 이상 | **완료 (PASS)** | 2026-12-16 `ClinicalMetricsAnalyzerTest` 1/1, `GrowthReportServiceTest` 2/2, `ReportControllerTest` 1/1, `ReportModelBenchmarkTest` (`gpt-6-astra` 41.3s 확정, `gpt-4.1` 17.6s / `gpt-6.1-sol` 39.4s 비교 PASS) |
+| `F1324` | AI 연습 콘텐츠 생성 | JSON 형식 검증 → 실패 시 1회 재시도 → 재실패 시 장소별 기본 콘텐츠 대체 | **완료 (PASS)** | 2026-12-16 `DialogueDraftValidatorTest` 4/4, `FallbackContentLoaderTest` 4/4 (`comm_level` 1~3 적응·1문장), `DialogueSessionServiceTest` 4/4, `LightweightRagSelectorTest` 2/2, `TopicRecommendationEngineTest` 3/3 PASS |
+| `F1325~F1326` | 영상편지 판정·NPC 반응 | 표정 + 공감 발화 판정, `"틀렸다"` 미사용, 1회 재시도(답 미노출) 후 두 번째 실패 시 모범 답안 제시 | **완료 (PASS)** | 2026-12-16 `VideoLetterServiceTest` 4/4 (1차 `SPEECH_RETRY_NUDGE` / 2차 `SCENARIO_SPEECH_HINT`), `VideoLetterControllerTest` 2/2, `VideoLetterEvalBenchmarkTest` (`gpt-4.1` avg 1.74s 2/2) PASS |
+| `F1327` | 표정 인식 (5감정) | 5감정 + 신뢰도 초당 10회 이상 산출, 표본(감정별 20장) 정확도 70% 이상 (`NF1304`) | **알고리즘·단위 PASS** *(실캠 20장 정확도는 FE 병합 후)* | 2026-12-16 `mediapipe-client/tests/videoLetterAi.test.js` 7/7 PASS (`52.90ms`, 5감정·중립 캘리브레이션·EMA·피크-윈도우·NPC 발화시간 제외·리셋) |
+| `F1328` | 눈맞춤 비율 측정 | 시도마다 NPC 얼굴 바라본 시간 비율(0~100%) 산출 및 기록 | **알고리즘·단위 PASS** *(실캠 검증은 FE 병합 후)* | 2026-12-16 `mediapipe-client/tests/videoLetterAi.test.js` `LEFT`/`RIGHT` 홍채 gaze 판별 및 `VideoLetterEvaluateResponse` `eyeContactRatio` 반환 PASS |
+| `F1329` | 영상편지 예외 처리 (`NO_FACE`·`NO_RESPONSE`) | 3초 얼굴 미인식 안내 · 10초 무응답 시 모범 답안과 격려 메시지 반환 | **완료 (PASS)** | 2026-12-16 `VideoLetterServiceTest` 4/4 (`NO_RESPONSE` 모범 답안·격려 반환 + `isSpeechOk=null` + 오답 미산입) & Node 7/7 PASS |
 | `F1330` | 위험 발화 감지·안정화 응답 | AI 호출 전 사전 검사, 안정화 문구 반환, 보호자 알림 생성, 테스트 세트 30개 100% 감지 | **완료 (PASS)** | 2026-12-15 `SafetyDataset30Test` (위험 30/30, 오탐 0/15, 총 46/46), `SafetyInputGuardrailTest` (2/2, `chat`/`doChat` 0회 검증), `SafetyControllerTest` (2/2) |
-| `NF1303` | 응답성 (성능) | AI 대화 응답 5초 이내 | **완료 (PASS)** | 2026-12-15 `DialogueLatencyBenchmarkTest` (`gpt-4.1` 1+3번 2,355ms) & `DialogueLiveQualityTest` (`gpt-4.1` Draft 3,401ms, `gpt-6-luna` 요약 3,779ms, 오답 리파인 1ms) |
-| `NF1305` | 영상·아동 개인정보 보호 | 브라우저 개발자 도구 Network 탭 기준 카메라 원본 영상 미전송 확인 | 대기 | - |
-| `NF1306` | 아동 응답 안전성 | 위험 검사 및 JSON 형식 검증 통과 응답만 노출, 실패 시 안전 문구/기본 콘텐츠 대체 | **완료 (PASS)** | 2026-12-15 `ChildSafeJsonOutputGuardrailTest` 4/4 + `DialogueDraftValidatorTest` 3/3 + `SafetyInputGuardrailTest` 2/2 + 전체 `./gradlew test` 77/77 PASS *(라이브 3 skipped)* |
-| `NF1308` | 장애 대응 (가용성) | 외부 AI API 오류 또는 10초 타임아웃 시 장소별 기본 콘텐츠로 대체 (화면 멈춤 없음) | **PASS (단위·통합 기반)** | 2026-12-15 `AiResilientExecutorTest` 4/4, `FallbackContentLoaderTest` 3/3, `AiHealthControllerTest` 2/2, `GmsLiveSmokeTest` 1/1 PASS |
+| `NF1303` | 응답성 (성능) | AI 대화 응답 5초 이내 | **완료 (PASS)** | 2026-12-16 `DialogueLatencyBenchmarkTest` (`gpt-4.1` 1+3번 2,355ms) & `DialogueLiveQualityTest` (`gpt-4.1` Draft `3,550ms`, `gpt-6-luna` 요약 `4,212ms`, 오답 리파인 `1ms`) |
+| `NF1305` | 영상·아동 개인정보 보호 | 브라우저 개발자 도구 Network 탭 기준 카메라 원본 영상 미전송 확인 | **코드 검증 PASS** *(실브라우저 Network 캡처는 FE 병합 후)* | 2026-12-16 `mediapipe-client`·`/evaluate-audio` 요청에 오디오+표정/눈맞춤 수치 JSON만 전송 확인 (최종 브라우저 DevTools 캡처는 FE 병합 후 수행) |
+| `NF1306` | 아동 응답 안전성 | 위험 검사 및 JSON 형식 검증 통과 응답만 노출, 실패 시 안전 문구/기본 콘텐츠 대체 | **완료 (PASS)** | 2026-12-16 `ChildSafeJsonOutputGuardrailTest` 4/4 + `DialogueDraftValidatorTest` 4/4 + `SafetyInputGuardrailTest` 2/2 + `SafetyGuardServiceTest` 2/2 + `ReportResponseParserTest` 2/2 + `GrowthReportServiceTest` 2/2 + `OneStepAiEndToEndIntegrationTest` 1/1 + 전체 `./gradlew test` **97/97 PASS** *(라이브 5 skipped)* |
+| `NF1308` | 장애 대응 (가용성) | 외부 AI API 오류 또는 10초 타임아웃 시 장소별 기본 콘텐츠로 대체 (화면 멈춤 없음) | **PASS (단위·통합 기반)** | 2026-12-16 `AiResilientExecutorTest` 4/4, `FallbackContentLoaderTest` 4/4, `AiHealthControllerTest` 3/3, `GmsLiveSmokeTest` 1/1 (`3,507ms`) PASS |

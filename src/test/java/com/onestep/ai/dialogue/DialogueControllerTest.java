@@ -51,6 +51,7 @@ class DialogueControllerTest {
         assertThat(draftResp.firstTurn().turnNo()).isEqualTo(1);
         assertThat(draftResp.firstTurn().turnRole()).isEqualTo(TurnRole.EMOTION);
         assertThat(draftResp.ragDocsUsed()).isBetween(2, 3);
+        assertThat(draftResp.recommendedTimings().vadSilenceEndMs()).isEqualTo(3500);
 
         // 2. '잘 모르겠어' 1차 제출 -> 즉시 힌트 수신 + 비동기 리파인 트리거
         RefineTurnResponse refineResp = client.post()

@@ -34,9 +34,10 @@ public class SessionDraftCache {
     ) {
     }
 
+    // shortcut: MVP 단일 AI 서버(~30 동시 사용자) 기준 인메모리 캐시. 다중 인스턴스 수평 확장 시 Redis로 교체 필요.
     private final Cache<Long, CachedSessionDraft> cache = Caffeine.newBuilder()
             .maximumSize(1000)
-            .expireAfterAccess(Duration.ofMinutes(30))
+            .expireAfterAccess(Duration.ofMinutes(60))
             .build();
 
     public void put(

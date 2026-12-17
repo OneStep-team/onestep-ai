@@ -3,6 +3,7 @@ package com.onestep.ai.dialogue;
 import com.onestep.ai.client.AiExecutionResult;
 import com.onestep.ai.client.AiResilientExecutor;
 import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
+import com.onestep.ai.common.model.ChildLevelTimings;
 import com.onestep.ai.common.model.ChoiceType;
 import com.onestep.ai.common.model.ClosingChoice;
 import com.onestep.ai.common.model.EmotionType;
@@ -44,7 +45,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class DialogueSessionService {
 
     private static final Logger log = LoggerFactory.getLogger(DialogueSessionService.class);
-    private static final int REFINE_TIMEOUT_SECONDS = 4;
+    private static final int REFINE_TIMEOUT_SECONDS = 6;
 
     private final AtomicLong syntheticSessionSeq = new AtomicLong(900_000_000L);
 
@@ -138,7 +139,7 @@ public class DialogueSessionService {
             AiExecutionResult<SessionDialogueDraft> execResult = resilientExecutor.execute(
                     () -> callAndValidateDraft(systemPrompt, userPrompt, placeCode, selectedTopic.npcEmotion(), profile.commLevel()),
                     Objects::nonNull,
-                    () -> fallbackContentLoader.load(placeCode, req.dbDefaultContentJson())
+                    () -> fallbackContentLoader.load(placeCode, req.dbDefaultContentJson(), profile.commLevel())
             );
             draft = execResult.data();
             isFallback = execResult.fallback();
@@ -165,14 +166,28 @@ public class DialogueSessionService {
                 draft.turns().get(0),
                 isFallback,
                 elapsedMs,
-                ragDocs.size()
+                ragDocs.size(),
+                ChildLevelTimings.forCommLevel(profile.commLevel()),
+                buildEpisodeSummary(selectedTopic, draft)
         );
+    }
+
+    private static String buildEpisodeSummary(TopicCandidate topic, SessionDialogueDraft draft) {
+        String title = topic.title() != null ? topic.title().trim() : "사회성 연습";
+        String firstLine = (draft != null && draft.turns() != null && !draft.turns().isEmpty())
+                ? draft.turns().get(0).npcLine()
+                : "";
+        if (firstLine == null || firstLine.isBlank()) {
+            return title;
+        }
+        String compactLine = firstLine.length() > 40 ? firstLine.substring(0, 40) + "..." : firstLine;
+        return title + " - " + compactLine;
     }
 
     public RefineTurnResponse refineOnWrongOrUnknown(Long sessionId, RefineTurnRequest request) {
         RefineTurnRequest req = request != null
                 ? request
-                : new RefineTurnRequest(1, null, null, false, 1, null);
+                : new RefineTurnRequest(1, null, null, false, 1, null, null);
 
         SafetyCheckResult safety = checkInputsSafety(req.freeText(), req.selectedChoiceText());
         if (safety.blocked()) {
@@ -187,10 +202,11 @@ public class DialogueSessionService {
             );
         }
 
+        PlaceCode fallbackPlace = req.placeCode() != null ? req.placeCode() : PlaceCode.PLAYGROUND;
         Optional<SessionDraftCache.CachedSessionDraft> cachedOpt = sessionDraftCache.get(sessionId);
         SessionDialogueDraft draft = cachedOpt
                 .map(SessionDraftCache.CachedSessionDraft::draft)
-                .orElseGet(() -> fallbackContentLoader.loadFromClasspath(PlaceCode.PLAYGROUND));
+                .orElseGet(() -> fallbackContentLoader.loadFromClasspath(fallbackPlace));
 
         int turnNo = Math.clamp(req.currentTurnNo(), 1, 3);
         DialogueTurn currentTurn = draft.turns().get(turnNo - 1);
@@ -216,17 +232,21 @@ public class DialogueSessionService {
     }
 
     public NextTurnResponse nextTurn(Long sessionId, NextTurnRequest request) {
-        NextTurnRequest req = request != null ? request : new NextTurnRequest(1, null, null);
+        NextTurnRequest req = request != null ? request : new NextTurnRequest(1, null, null, null);
         Optional<SessionDraftCache.CachedSessionDraft> cachedOpt = sessionDraftCache.get(sessionId);
 
         SessionDialogueDraft draft;
         boolean isFallback;
+        int commLevel;
         if (cachedOpt.isPresent()) {
             draft = cachedOpt.get().draft();
             isFallback = cachedOpt.get().fallback();
+            commLevel = cachedOpt.get().commLevel();
         } else {
-            draft = fallbackContentLoader.loadFromClasspath(PlaceCode.PLAYGROUND);
+            PlaceCode fallbackPlace = req.placeCode() != null ? req.placeCode() : PlaceCode.PLAYGROUND;
+            draft = fallbackContentLoader.loadFromClasspath(fallbackPlace);
             isFallback = true;
+            commLevel = 2;
         }
 
         int currentTurnNo = Math.clamp(req.currentTurnNo(), 1, 3);
@@ -246,7 +266,8 @@ public class DialogueSessionService {
                 praiseReaction,
                 nextTurn,
                 refinedApplied,
-                isFallback
+                isFallback,
+                ChildLevelTimings.forCommLevel(commLevel).dialogueTransitionDelayMs()
         );
     }
 
@@ -367,12 +388,15 @@ public class DialogueSessionService {
                     if (!outputGuardrail.validateRawText(raw).isSuccess()) {
                         return;
                     }
-                    String cleaned = outputGuardrail.stripMarkdownFence(raw);
+                    String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(raw);
                     JsonNode node = jsonMapper.readTree(cleaned);
                     refinedLine = node.path("npcLine").asString("").trim();
                 }
 
-                if (!refinedLine.isEmpty()) {
+                int maxLineLength = DialogueDraftValidator.maxLineLengthForLevel(cached.commLevel());
+                if (!refinedLine.isEmpty()
+                        && refinedLine.length() <= maxLineLength
+                        && DialogueDraftValidator.countSentences(refinedLine) <= DialogueDraftValidator.MAX_NPC_SENTENCES) {
                     DialogueTurn updatedTurn = new DialogueTurn(
                             baseNextTurn.turnNo(),
                             baseNextTurn.turnRole(),
@@ -409,14 +433,14 @@ public class DialogueSessionService {
             ChildProfileContext profile
     ) {
         EmotionType emotion = topic.npcEmotion();
-        String emotionWord = emotionKorean(emotion);
+        String emotionWord = emotion.koreanAdjective();
         String oppositeWord = emotion == EmotionType.HAPPY ? "슬퍼 보여" : "기뻐 보여";
         String oppositeEmoji = emotion == EmotionType.HAPPY ? "😢" : "😄";
         String correctEmoji = emotionEmoji(emotion);
 
         String turn1Line = profile.commLevel() == 1
-                ? "나 지금 " + emotionWord + ". 어때?"
-                : profile.nickname() + "야! 나 지금 기분이 어때 보여?";
+                ? "나 지금 " + emotionWord + " 보이는데 어때?"
+                : profile.nickname() + "야, 나 지금 기분이 어때 보여?";
         String turn1ChoiceCorrect = profile.commLevel() == 1 ? emotionWord : emotionWord + " 보여";
         String turn1Hint = "내 표정을 잘 봐! 지금 " + emotionWord + ".";
 
@@ -430,7 +454,7 @@ public class DialogueSessionService {
         ));
 
         DialogueTurn turn2 = new DialogueTurn(2, TurnRole.SITUATION,
-                topic.title() + "이라서 이런 기분이 들었어. 왜 그럴까?",
+                topic.title() + " 일로 이런 기분이 들었는데 왜 그럴까?",
                 "'" + topic.title() + "' 이야기를 떠올려 봐!",
                 List.of(
                         new DialogueChoice(1, topic.title() + " 때문이야", "✨", true, false, ChoiceType.COOPERATIVE, null,
@@ -463,7 +487,7 @@ public class DialogueSessionService {
         );
 
         DialogueTurn turn4 = new DialogueTurn(4, TurnRole.CLOSING,
-                "고마워! 이제 얼굴 보고 같이 연습해 볼까?",
+                "이제 화면에서 얼굴을 보면서 같이 연습해 볼까?",
                 null,
                 List.of(
                         new DialogueChoice(1, "영상편지 보내기", "📹", null, false, ChoiceType.COOPERATIVE,
@@ -474,16 +498,6 @@ public class DialogueSessionService {
         );
 
         return new SessionDialogueDraft(placeCode, emotion, List.of(turn1, turn2, turn3, turn4), false);
-    }
-
-    private static String emotionKorean(EmotionType emotion) {
-        return switch (emotion) {
-            case HAPPY -> "기뻐";
-            case SAD -> "슬퍼";
-            case ANGRY -> "화나";
-            case SURPRISED -> "놀라";
-            case NEUTRAL -> "차분해";
-        };
     }
 
     private static String emotionEmoji(EmotionType emotion) {

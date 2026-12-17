@@ -19,7 +19,6 @@ repositories {
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-restclient'
-    implementation 'org.springframework.boot:spring-boot-starter-validation'
 
     implementation 'dev.langchain4j:langchain4j:1.25.0'
     implementation 'dev.langchain4j:langchain4j-open-ai:1.25.0'

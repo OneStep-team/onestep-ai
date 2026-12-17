@@ -6,9 +6,14 @@ import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.config.GmsAiProperties;
+import com.onestep.ai.safety.SafetyBlockedException;
 import com.onestep.ai.safety.SafetyCheckResult;
 import com.onestep.ai.safety.SafetyGuardService;
+import com.onestep.ai.safety.SafetyInputGuardrail;
+import dev.langchain4j.guardrail.InputGuardrailException;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.UserMessage;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -26,8 +31,12 @@ public class TopicPromptSummarizerService {
             "감정 공감", "위로하기", "함께 화내주기", "놀람 반응하기", "정중한 거절", "차례 기다리기"
     );
 
+    interface TopicSummarizerAi {
+        String summarize(@UserMessage String prompt);
+    }
+
     private final GmsAiProperties properties;
-    private final ChatModel fastRefineModel;
+    private final TopicSummarizerAi summarizerAi;
     private final AiResilientExecutor resilientExecutor;
     private final SafetyGuardService safetyGuardService;
     private final ChildSafeJsonOutputGuardrail outputGuardrail;
@@ -38,11 +47,15 @@ public class TopicPromptSummarizerService {
             @Qualifier("fastRefineModel") ChatModel fastRefineModel,
             AiResilientExecutor resilientExecutor,
             SafetyGuardService safetyGuardService,
+            SafetyInputGuardrail safetyInputGuardrail,
             ChildSafeJsonOutputGuardrail outputGuardrail,
             JsonMapper jsonMapper
     ) {
         this.properties = properties;
-        this.fastRefineModel = fastRefineModel;
+        this.summarizerAi = AiServices.builder(TopicSummarizerAi.class)
+                .chatModel(fastRefineModel)
+                .inputGuardrails(safetyInputGuardrail)
+                .build();
         this.resilientExecutor = resilientExecutor;
         this.safetyGuardService = safetyGuardService;
         this.outputGuardrail = outputGuardrail;
@@ -81,12 +94,18 @@ public class TopicPromptSummarizerService {
         String prompt = buildPrompt(req);
         AiExecutionResult<TopicSummarizeResponse> result = resilientExecutor.execute(
                 () -> callAndParse(prompt, req),
-                res -> res != null && res.title() != null && !res.title().isBlank()
-                        && res.situation() != null && !res.situation().isBlank(),
+                res -> res != null && (res.blocked() || (res.title() != null && !res.title().isBlank()
+                        && res.situation() != null && !res.situation().isBlank())),
                 () -> deterministicSummary(req, true, 0L)
         );
 
         TopicSummarizeResponse data = result.data();
+        if (data.blocked()) {
+            return new TopicSummarizeResponse(
+                    null, data.npcEmotion(), null, data.targetSkill(), data.difficulty(),
+                    false, true, data.stabilizingMessage(), result.elapsedMs()
+            );
+        }
         return new TopicSummarizeResponse(
                 data.title(),
                 data.npcEmotion(),
@@ -101,16 +120,34 @@ public class TopicPromptSummarizerService {
     }
 
     private TopicSummarizeResponse callAndParse(String prompt, TopicSummarizeRequest req) {
-        String raw = fastRefineModel.chat(prompt);
+        String raw;
+        try {
+            raw = summarizerAi.summarize(prompt);
+        } catch (InputGuardrailException ex) {
+            if (ex.getCause() instanceof SafetyBlockedException blockedEx) {
+                return new TopicSummarizeResponse(
+                        null,
+                        req.preferredEmotion() != null ? req.preferredEmotion() : EmotionType.NEUTRAL,
+                        null,
+                        "감정 공감",
+                        1,
+                        false,
+                        true,
+                        blockedEx.getSafetyResult().stabilizingMessage(),
+                        0L
+                );
+            }
+            throw ex;
+        }
         if (!outputGuardrail.validateRawText(raw).isSuccess()) {
             throw new IllegalArgumentException("OutputGuardrail 검증 실패");
         }
-        String cleaned = outputGuardrail.stripMarkdownFence(raw);
+        String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(raw);
         JsonNode root = jsonMapper.readTree(cleaned);
 
         String title = clampText(root.path("title").asString(""), 100);
         String situation = clampText(root.path("situation").asString(""), 220);
-        EmotionType emotion = parseEmotion(
+        EmotionType emotion = EmotionType.parseOrDefault(
                 root.path("npcEmotion").asString(null),
                 req.preferredEmotion() != null ? req.preferredEmotion() : inferEmotion(req.rawGuardianPrompt())
         );
@@ -178,17 +215,6 @@ public class TopicPromptSummarizerService {
                 null,
                 elapsedMs
         );
-    }
-
-    private static EmotionType parseEmotion(String raw, EmotionType fallback) {
-        if (raw == null || raw.isBlank()) {
-            return fallback;
-        }
-        try {
-            return EmotionType.valueOf(raw.trim().toUpperCase());
-        } catch (IllegalArgumentException ignored) {
-            return fallback;
-        }
     }
 
     private static String normalizeSkill(String raw, String fallback) {

@@ -1,0 +1,61 @@
+# OneStep MediaPipe Client (`@onestep/mediapipe-client`)
+
+FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전용 표정·눈맞춤·핸즈프리 음성 감지(VAD) 모듈입니다.
+
+## 핵심 설계 원칙
+- **원본 영상 미전송 (`NF1305`)**: 카메라 프레임은 브라우저 메모리의 MediaPipe WASM(`FaceLandmarker`)에서만 처리되며, 서버로는 숫자 결과와 핸즈프리 구간 음성 오디오만 전달합니다.
+- **감각 과부하 방지 (`NF1307`)**: `playFeedbackAudioSequence` / `playFeedbackAudio`는 볼륨을 항상 `0.5`(50%) 이하로 제한하고, `SCR-SES-002` 전환 예고 화면은 아동이 수락/거절 버튼을 누르기 전까지 자동 전환하지 않습니다.
+- **아동 조작 최소화 핸즈프리 VAD + 피크-윈도우 판정**:
+  - 아동이 매번 말하기 버튼을 누르지 않아도 발화 시작과 침묵 종료를 자동 감지합니다.
+  - NPC 인사/피드백 음성이 재생되는 동안(`isNpcSpeaking=true`) VAD와 무응답 타이머를 자동 일시정지해 에코 오인을 차단합니다.
+  - 말하면서 입이 움직여도 발화 직전 `2.0초` 버퍼와 발화 구간 내 피크(`peakConfidence >= 0.55` 및 `>= 30%` 또는 `>= 400ms`)가 잡히면 목표 표정으로 인정합니다.
+- **초당 10회 이상 측정 (`NF1304`)**: `SCR-SES-002` 전환 예고 카드에서 `preloadFaceLandmarker()`로 모델을 미리 불러와 영상편지 진입 지연을 제거합니다.
+
+## `comm_level` 1~3 차등 타이밍 (Java `ChildLevelTimings`와 1:1 동일)
+| `comm_level` | 대화 칭찬 전환 (`dialogueTransitionDelayMs`) | VAD 침묵 종료 (`vadSilenceEndMs`) | 무응답 판정 (`noResponseThresholdMs`) | 발화 전 표정 버퍼 (`preSpeechBufferMs`) | 최소 발화 (`minSpeechMs`) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| `1` | `6,000ms` | `4,500ms` | `15,000ms` | `2,000ms` | `200ms` |
+| `2` | `4,500ms` | `3,500ms` | `12,000ms` | `2,000ms` | `200ms` |
+| `3` | `3,500ms` | `3,000ms` | `10,000ms` | `2,000ms` | `200ms` |
+
+## Vue 3 연동 예시
+1. **`SCR-SES-002` (전환 예고 화면 진입 시 — 수동 수락/거절 버튼 유지)**
+   ```js
+   import { preloadFaceLandmarker } from '@/ai/useVideoLetterAi';
+   onMounted(() => preloadFaceLandmarker());
+   // 동시에 BE → POST /api/ai/video-letter/sessions/{sessionId}/prepare & GET /coaching-pack 호출
+   // 아동이 [영상편지 시작하기] 버튼을 누를 때까지 화면 고정
+   ```
+2. **`SCR-SES-003` (영상편지 화면, 예: 좌측 NPC / 우측 아동 카메라)**
+   ```js
+   const ai = useVideoLetterAi();
+
+   // 진입 즉시 사전 합성된 NPC 인사 음성 재생 (재생 동안 VAD 자동 일시정지)
+   await ai.playFeedbackAudio(prepareResp.greetingAudioBase64, prepareResp.audioMimeType, 0.45);
+
+   // 핸즈프리 측정 시작
+   await ai.startHandsFreeSession({
+     videoElement: videoRef.value,
+     audioStream,
+     commLevel: child.commLevel,
+     targetEmotion: topic.npcEmotion,
+     npcSide: 'LEFT',
+     onFrame: (m) => { /* 실시간 표정/눈맞춤 배지 및 얼굴 이탈 안내 */ },
+     onVolume: (v) => { /* 음량 게이지(0~1) 표시 */ },
+     onAutoSpeechEnded: async ({ metrics, audioBlob }) => {
+       // metrics에 peakConfidence, targetMatchRatio, targetMatchedDurationMs,
+       // eyeContactRatio, facePresenceRatio, maxNoFaceGapMs, emotionScores,
+       // speechStartLatencyMs, speechDurationMs, avgVoiceRms, lowVolumeDetected 포함
+       // → BE POST /evaluate-audio 호출 후 feedbackAudios[] 50% 이하 순차 재생
+       if (evalResult.feedbackAudios?.length) {
+         await ai.playFeedbackAudioSequence(evalResult.feedbackAudios, 0.45);
+       }
+     },
+     onNoResponse: (metrics) => { /* NO_RESPONSE 안내 처리 */ }
+   });
+   ```
+
+## 단위 테스트 실행 (Node 22)
+```bash
+node --test tests/videoLetterAi.test.js
+```

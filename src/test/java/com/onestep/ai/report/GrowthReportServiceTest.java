@@ -1,0 +1,179 @@
+package com.onestep.ai.report;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.onestep.ai.client.AiResilientExecutor;
+import com.onestep.ai.common.model.AlertCategory;
+import com.onestep.ai.common.model.AlertSource;
+import com.onestep.ai.common.model.ClosingChoice;
+import com.onestep.ai.common.model.EmotionType;
+import com.onestep.ai.common.model.PlaceCode;
+import com.onestep.ai.common.model.ReportStatus;
+import com.onestep.ai.common.model.SessionStatus;
+import com.onestep.ai.common.model.TurnRole;
+import com.onestep.ai.config.GmsAiProperties;
+import com.onestep.ai.rag.DefaultRagCatalog;
+import com.onestep.ai.rag.LightweightRagSelector;
+import com.onestep.ai.report.ClinicalMetricsSummary.ReceptiveExpressiveGap;
+import com.onestep.ai.report.ReportGenerateRequest.ChatAnswerMetric;
+import com.onestep.ai.report.ReportGenerateRequest.ChatTurnMetric;
+import com.onestep.ai.report.ReportGenerateRequest.PreviousBaselineMetric;
+import com.onestep.ai.report.ReportGenerateRequest.SafetyAlertMetric;
+import com.onestep.ai.report.ReportGenerateRequest.VideoLetterAttemptMetric;
+import com.onestep.ai.topic.ChildProfileContext;
+import com.onestep.ai.videoletter.ExpressionCue;
+import com.onestep.ai.videoletter.VideoLetterFailureReason;
+import com.onestep.ai.videoletter.VideoLetterSessionTracker;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+class GrowthReportServiceTest {
+
+    private GrowthReportService createService(boolean mockEnabled, String apiKey, ChatModel reportModel) {
+        GmsAiProperties props = new GmsAiProperties(
+                apiKey, null, null, null, null, "gpt-6-astra", null, null, 10, 5, mockEnabled, false
+        );
+        Executor executor = Executors.newVirtualThreadPerTaskExecutor();
+        JsonMapper mapper = JsonMapper.builder().build();
+        return new GrowthReportService(
+                props,
+                reportModel,
+                new AiResilientExecutor(props, executor),
+                new ClinicalMetricsAnalyzer(new VideoLetterSessionTracker()),
+                new LightweightRagSelector(new DefaultRagCatalog()),
+                new ReportPromptBuilder(),
+                new ReportResponseParser(mapper),
+                new ReportMarkdownFormatter()
+        );
+    }
+
+    @Test
+    void generatesCompleteKoreanTherapyReportInMockModeIncludingSafetyAndNoDuplicateMission() {
+        GrowthReportService service = createService(true, "", mock(ChatModel.class));
+
+        ReportGenerateRequest req = new ReportGenerateRequest(
+                1001L,
+                SessionStatus.DONE,
+                PlaceCode.PLAYGROUND,
+                "민수",
+                2L,
+                "무너진 모래성",
+                "민수가 열심히 만든 모래성이 무너져서 슬픈 상황",
+                EmotionType.SAD,
+                "위로하기",
+                ClosingChoice.VIDEO_LETTER,
+                false,
+                195,
+                new ChildProfileContext(1L, "하늘", 7, 2, "블록, 모래", EmotionType.SAD, "위로하기",
+                        List.of(), List.of(), "SUNNY", 21.0),
+                List.of(
+                        new ChatTurnMetric(1, TurnRole.EMOTION, "나 지금 기분이 어때?", "입꼬리를 봐", List.of(
+                                new ChatAnswerMetric(1, "슬퍼 보여", true, false, false, null, null, false, 3100)
+                        )),
+                        new ChatTurnMetric(2, TurnRole.SITUATION, "왜 슬플까?", "모래성을 봐", List.of(
+                                new ChatAnswerMetric(1, "모래성이 무너졌어", true, false, false, null, null, false, 2900)
+                        )),
+                        new ChatTurnMetric(3, TurnRole.REACTION, "뭐라고 할까?", "토닥여 주자", List.of(
+                                new ChatAnswerMetric(1, "괜찮아, 같이 만들자", true, false, false, null, null, false, 3400)
+                        ))
+                ),
+                List.of(
+                        new VideoLetterAttemptMetric(
+                                1, false, EmotionType.SAD, EmotionType.NEUTRAL,
+                                0.65, 0.65, 22.0, 220, 74.0, 100.0, 0,
+                                "속상했겠다 같이 만들자", false, true, false,
+                                VideoLetterFailureReason.EXPRESSION_MISMATCH, null, false, null,
+                                ExpressionCue.SOFTEN_BROWS_AND_MOUTH, 2400, 2800, false, 3, Map.of()
+                        ),
+                        new VideoLetterAttemptMetric(
+                                2, false, EmotionType.SAD, EmotionType.SAD,
+                                0.86, 0.90, 75.0, 900, 81.0, 100.0, 0,
+                                "속상했겠다 내가 옆에 있어 줄게", true, true, true,
+                                VideoLetterFailureReason.NONE, null, false, null,
+                                ExpressionCue.NONE, 1900, 3200, false, 5, Map.of()
+                        )
+                ),
+                List.of(new SafetyAlertMetric(AlertSource.VIDEO_LETTER, AlertCategory.ANXIETY, "나 혼자 남을까 봐 무서워")),
+                new PreviousBaselineMetric(
+                        3, 70.0, 10.0, 60.0, 65.0,
+                        Map.of(), Map.of(), List.of(), List.of(), List.of(),
+                        "거울 보며 슬픔 표정 3초 놀이"
+                ),
+                List.of()
+        );
+
+        ReportGenerateResponse resp = service.generate(req);
+
+        assertThat(resp.status()).isEqualTo(ReportStatus.DONE);
+        assertThat(resp.isFallback()).isFalse();
+        assertThat(resp.retryRecommended()).isFalse();
+        assertThat(resp.ragDocsUsed()).isBetween(2, 3);
+        assertThat(resp.summary())
+                .contains("[1. 회기 개요 및 보호자 강점 요약]")
+                .contains("[2. 영역별 객관적 수행 분석")
+                .contains("[3. 상담사·언어재활사용 임상 종합 소견]")
+                .contains("[4. 안전 및 정서 관찰 보고]")
+                .contains("[5. 차기 회기 중재 방향]");
+        assertThat(resp.summary()).contains("ANXIETY");
+        assertThat(resp.homeMission()).contains("가정연계").contains("부모님 대화 예시");
+        assertThat(resp.detail().homeMissions()).hasSize(2);
+        // 직전 미션 제목과 중복 회피 확인
+        assertThat(resp.detail().homeMissions().get(0).title()).isNotEqualTo("거울 보며 슬픔 표정 3초 놀이");
+        assertThat(resp.updatedLearningProfile().lastHomeMission())
+                .isEqualTo(resp.detail().homeMissions().get(0).title());
+    }
+
+    @Test
+    void handlesQuitChatOnlySessionAndRetriesOnceThenFallsBackWithRetryFlagOnLlmFailure() {
+        ChatModel brokenReportModel = mock(ChatModel.class);
+        when(brokenReportModel.chat(any(ChatMessage[].class)))
+                .thenThrow(new IllegalStateException("GMS gateway error"));
+
+        GrowthReportService liveLikeService = createService(false, "dummy-key", brokenReportModel);
+
+        ReportGenerateRequest quitReq = new ReportGenerateRequest(
+                1002L,
+                SessionStatus.DONE,
+                PlaceCode.BAKERY,
+                "지유",
+                6L,
+                "생일 케이크 사는 날",
+                "지유 생일",
+                EmotionType.HAPPY,
+                "감정 공감",
+                ClosingChoice.QUIT,
+                false,
+                95,
+                null,
+                List.of(new ChatTurnMetric(1, TurnRole.EMOTION, "내 기분 어때?", "웃는 얼굴", List.of(
+                        new ChatAnswerMetric(1, "기뻐 보여", true, false, false, null, null, false, 2000)
+                ))),
+                List.of(),
+                List.of(),
+                null,
+                List.of()
+        );
+
+        ReportGenerateResponse resp = liveLikeService.generate(quitReq);
+
+        // 1회 재시도(총 2회 호출) 후 Fallback 템플릿 + FAILED(retryRecommended=true)
+        verify(brokenReportModel, times(2)).chat(any(ChatMessage[].class));
+        assertThat(resp.isFallback()).isTrue();
+        assertThat(resp.retryRecommended()).isTrue();
+        assertThat(resp.status()).isEqualTo(ReportStatus.FAILED);
+        assertThat(resp.metrics().receptiveExpressiveGap()).isEqualTo(ReceptiveExpressiveGap.CHAT_ONLY_SESSION);
+        assertThat(resp.summary()).contains("쉬어 갔습니다");
+        assertThat(resp.homeMission()).contains("가정연계");
+    }
+}

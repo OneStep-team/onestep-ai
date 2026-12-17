@@ -1,0 +1,132 @@
+package com.onestep.ai.report;
+
+import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
+import com.onestep.ai.common.model.EmotionType;
+import com.onestep.ai.report.GrowthReportDetail.HomeMissionItem;
+import com.onestep.ai.report.GrowthReportDetail.NextSessionPlan;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * 7단계 AI 성장 리포트 JSON 응답 파서 및 비낙인·금지어 검증기.
+ */
+@Component
+public class ReportResponseParser {
+
+    private static final List<String> FORBIDDEN_CLINICAL_TERMS = List.of(
+            "틀렸어", "틀렸다", "오답이다", "장애가 심하", "자폐가 심하", "비정상", "결함"
+    );
+
+    private final JsonMapper jsonMapper;
+
+    public ReportResponseParser(JsonMapper jsonMapper) {
+        this.jsonMapper = jsonMapper;
+    }
+
+    public Optional<GrowthReportDetail> parseAndValidate(String rawText, EmotionType fallbackEmotion, String fallbackSkill) {
+        if (rawText == null || rawText.isBlank()) {
+            return Optional.empty();
+        }
+        String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawText);
+        if (containsForbiddenTerm(cleaned)) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode root = jsonMapper.readTree(cleaned);
+            if (!root.isObject()) {
+                return Optional.empty();
+            }
+            String overview = text(root, "sessionOverview");
+            String parentStrength = text(root, "parentStrengthSummary");
+            String receptive = text(root, "receptiveCognitiveAnalysis");
+            String expressive = text(root, "expressiveNonverbalAnalysis");
+            String counselor = text(root, "counselorClinicalImpression");
+            String safety = text(root, "safetyObservation");
+
+            if (isAnyBlank(overview, parentStrength, receptive, expressive, counselor, safety)) {
+                return Optional.empty();
+            }
+
+            List<HomeMissionItem> missions = new ArrayList<>();
+            JsonNode missionsNode = root.path("homeMissions");
+            if (missionsNode.isArray()) {
+                for (JsonNode m : missionsNode) {
+                    String title = text(m, "title");
+                    String skill = text(m, "targetSkill");
+                    String prep = text(m, "situationAndPrep");
+                    String script = text(m, "parentScriptExample");
+                    String tip = text(m, "coachingTip");
+                    int minutes = m.path("durationMinutes").asInt(10);
+                    if (!isAnyBlank(title, prep, script)) {
+                        missions.add(new HomeMissionItem(
+                                title,
+                                !skill.isBlank() ? skill : fallbackSkill,
+                                prep,
+                                script,
+                                tip.isBlank() ? "아이가 답할 때까지 5초 이상 여유 있게 기다려 주세요." : tip,
+                                Math.clamp(minutes, 3, 30)
+                        ));
+                    }
+                }
+            }
+            if (missions.isEmpty()) {
+                return Optional.empty();
+            }
+
+            JsonNode planNode = root.path("nextSessionPlan");
+            EmotionType recEmotion = EmotionType.parseOrDefault(text(planNode, "recommendedEmotion"), fallbackEmotion);
+            String recSkill = text(planNode, "recommendedTargetSkill");
+            if (recSkill.isBlank()) {
+                recSkill = fallbackSkill;
+            }
+            String levelGuide = text(planNode, "commLevelGuidance");
+            String focus = text(planNode, "therapistFocusPoints");
+            if (isAnyBlank(levelGuide, focus)) {
+                return Optional.empty();
+            }
+
+            return Optional.of(new GrowthReportDetail(
+                    overview,
+                    parentStrength,
+                    receptive,
+                    expressive,
+                    counselor,
+                    safety,
+                    List.copyOf(missions),
+                    new NextSessionPlan(recEmotion, recSkill, levelGuide, focus)
+            ));
+        } catch (Exception ex) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean containsForbiddenTerm(String text) {
+        for (String term : FORBIDDEN_CLINICAL_TERMS) {
+            if (text.contains(term)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String text(JsonNode node, String field) {
+        if (node == null || node.isMissingNode()) {
+            return "";
+        }
+        String val = node.path(field).asString("");
+        return val != null ? val.trim() : "";
+    }
+
+    private static boolean isAnyBlank(String... values) {
+        for (String v : values) {
+            if (v == null || v.isBlank()) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

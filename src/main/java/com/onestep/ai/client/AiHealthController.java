@@ -54,6 +54,7 @@ public class AiHealthController {
                         "tts", properties.ttsModel()
                 ),
                 properties.timeoutSeconds(),
+                properties.reportTimeoutSeconds(),
                 properties.mockEnabled(),
                 properties.isApiKeyConfigured()
         );
@@ -61,15 +62,14 @@ public class AiHealthController {
 
     @PostMapping("/health/prompt-test")
     public PromptTestResponse promptTest(@RequestBody(required = false) PromptTestRequest request) {
-        String prompt = (request != null && request.prompt() != null && !request.prompt().isBlank())
-                ? request.prompt()
-                : "JSON 객체 {\"status\":\"OK\",\"message\":\"안녕! 오늘도 같이 연습하자!\"} 만 출력하세요.";
+        // 외부 입력 임의 프롬프트 전달로 인한 크레딧 소진·안전 우회 방지를 위해 고정 1줄 헬스 프롬프트만 사용한다.
+        String fixedPrompt = "JSON 객체 {\"status\":\"OK\",\"message\":\"안녕! 오늘도 같이 연습하자!\"} 만 출력하세요.";
         PlaceCode placeCode = (request != null && request.placeCode() != null)
                 ? request.placeCode()
                 : PlaceCode.BAKERY;
 
         AiExecutionResult<Object> result = resilientExecutor.execute(
-                () -> chatDialogueModel.chat(prompt),
+                () -> chatDialogueModel.chat(fixedPrompt),
                 raw -> outputGuardrail.validateRawText((String) raw).isSuccess(),
                 () -> fallbackContentLoader.loadFromClasspath(placeCode)
         );
@@ -88,6 +88,7 @@ public class AiHealthController {
             String baseUrl,
             Map<String, String> models,
             int timeoutSeconds,
+            int reportTimeoutSeconds,
             boolean mockEnabled,
             boolean apiKeyConfigured
     ) {

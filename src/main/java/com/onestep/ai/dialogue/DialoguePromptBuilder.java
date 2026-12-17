@@ -1,5 +1,7 @@
 package com.onestep.ai.dialogue;
 
+import com.onestep.ai.common.model.ClosingChoice;
+import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.fallback.DialogueTurn;
 import com.onestep.ai.topic.ChildProfileContext;
@@ -60,13 +62,31 @@ public class DialoguePromptBuilder {
         String weatherInfo = profile.temperature() != null
                 ? profile.weatherType() + " (" + profile.temperature() + "도)"
                 : profile.weatherType();
+        String familiarity = (profile.completedSessionCount() != null && profile.completedSessionCount() > 0)
+                ? "재회(" + profile.completedSessionCount() + "회 완료)"
+                : "첫 만남";
+        EmotionType confusedTarget = topic.npcEmotion() != null
+                ? profile.confusedEmotionPairs().get(topic.npcEmotion())
+                : null;
+        String confusedCue = confusedTarget != null
+                ? ", 1턴 오답 보기에 혼동 감정(" + confusedTarget.name() + ") 배치 권장"
+                : "";
+        String weakTurnCue = profile.weakTurnRole() != null
+                ? ", 취약 턴(" + profile.weakTurnRole().name() + ") 힌트를 더 구체적으로 작성"
+                : "";
+        long recentQuits = profile.recentClosingChoices().stream()
+                .filter(c -> c == com.onestep.ai.common.model.ClosingChoice.QUIT)
+                .count();
+        String closingCue = recentQuits >= 2
+                ? ", 4턴 마무리는 부담 없이 따뜻하게 권유"
+                : "";
 
         return """
-                아동 정보: 만 %d세, 별명 '%s', 의사소통 수준 comm_level=%d, 관심사=%s
+                아동 정보: 만 %d세, 별명 '%s', 의사소통 수준 comm_level=%d, 관심사=%s, 관계=%s
                 NPC 정보: 이름='%s', 성격=%s
                 장소: %s(%s), 오늘 날씨: %s
                 목표 감정: %s, 주제: %s (%s), 목표 기술: %s, 난이도: %d
-                최근 대화(겹치지 않게 변주): %s
+                최근 대화(겹치지 않게 변주): %s%s%s%s
 
                 [사회성 훈련 가이드]
                 %s
@@ -75,6 +95,7 @@ public class DialoguePromptBuilder {
                 profile.nickname(),
                 profile.commLevel(),
                 profile.interests() != null && !profile.interests().isBlank() ? profile.interests() : "일반 놀이",
+                familiarity,
                 resolvedNpc,
                 personality,
                 placeLabel,
@@ -86,20 +107,10 @@ public class DialoguePromptBuilder {
                 topic.targetSkill() != null ? topic.targetSkill() : "감정 공감",
                 topic.difficulty(),
                 recentBlock,
+                confusedCue,
+                weakTurnCue,
+                closingCue,
                 ragContext
-        );
-    }
-
-    public String buildDraftPrompt(
-            PlaceCode placeCode,
-            String npcName,
-            String npcPersonality,
-            TopicCandidate topic,
-            ChildProfileContext profile,
-            String ragContext
-    ) {
-        return buildDraftSystemPrompt() + "\n" + buildDraftUserPrompt(
-                placeCode, npcName, npcPersonality, topic, profile, ragContext
         );
     }
 

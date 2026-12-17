@@ -1,0 +1,20 @@
+{
+  "name": "@onestep/mediapipe-client",
+  "version": "0.1.0",
+  "description": "OneStep browser-side MediaPipe FaceLandmarker 5-emotion classifier, iris eye-contact tracker, and audio recorder (NF1305: zero raw video upload).",
+  "type": "module",
+  "main": "src/useVideoLetterAi.js",
+  "exports": {
+    ".": "./src/useVideoLetterAi.js",
+    "./classifier": "./src/emotionClassifier.js",
+    "./eye-contact": "./src/eyeContactTracker.js",
+    "./vad": "./src/voiceActivityDetector.js",
+    "./types": "./src/types.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "peerDependencies": {
+    "@mediapipe/tasks-vision": "^0.10.18"
+  }
+}

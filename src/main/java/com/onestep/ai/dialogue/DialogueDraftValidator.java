@@ -26,6 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class DialogueDraftValidator {
 
     private static final Logger log = LoggerFactory.getLogger(DialogueDraftValidator.class);
+    public static final int MAX_NPC_SENTENCES = 2;
 
     private final ChildSafeJsonOutputGuardrail outputGuardrail;
     private final JsonMapper jsonMapper;
@@ -46,7 +47,7 @@ public class DialogueDraftValidator {
         }
 
         try {
-            String cleaned = outputGuardrail.stripMarkdownFence(rawJson);
+            String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawJson);
             JsonNode root = jsonMapper.readTree(cleaned);
             JsonNode turnsNode = root.path("turns");
             if (!turnsNode.isArray()) {
@@ -58,7 +59,7 @@ public class DialogueDraftValidator {
             int maxLineLen = maxLineLengthForLevel(commLevel);
 
             if (turnsNode.size() == 3) {
-                return parseCompactDraft(root, turnsNode, placeCode, emotion, maxLineLen);
+                return parseCompactDraft(root, turnsNode, placeCode, emotion, commLevel, maxLineLen);
             }
             if (turnsNode.size() != 4) {
                 log.warn("[DialogueValidator] turns 배열 크기가 3 또는 4가 아닙니다. size={}", turnsNode.size());
@@ -72,9 +73,9 @@ public class DialogueDraftValidator {
                 TurnRole expectedRole = TurnRole.values()[i];
 
                 String npcLine = turnNode.path("npcLine").asString("").trim();
-                if (npcLine.isEmpty() || npcLine.length() > maxLineLen) {
-                    log.warn("[DialogueValidator] turn {} npcLine 길이 위반(len={}, max={})",
-                            expectedTurnNo, npcLine.length(), maxLineLen);
+                if (npcLine.isEmpty() || npcLine.length() > maxLineLen || countSentences(npcLine) > MAX_NPC_SENTENCES) {
+                    log.warn("[DialogueValidator] turn {} npcLine 길이/문장수 위반(len={}, max={}, sentences={})",
+                            expectedTurnNo, npcLine.length(), maxLineLen, countSentences(npcLine));
                     return Optional.empty();
                 }
 
@@ -90,7 +91,7 @@ public class DialogueDraftValidator {
                         return Optional.empty();
                     }
 
-                    List<DialogueChoice> choices = parseStandardChoices(choicesNode);
+                    List<DialogueChoice> choices = parseStandardChoices(choicesNode, commLevel);
                     if (choices == null) {
                         return Optional.empty();
                     }
@@ -120,15 +121,19 @@ public class DialogueDraftValidator {
             JsonNode turnsNode,
             PlaceCode placeCode,
             EmotionType emotion,
+            int commLevel,
             int maxLineLen
     ) {
         String closingLine = root.path("closingLine").asString("").trim();
-        if (closingLine.isEmpty() || closingLine.length() > maxLineLen) {
-            log.warn("[DialogueValidator] compact closingLine 길이 위반(len={}, max={})",
+        if (closingLine.isEmpty()
+                || closingLine.length() > maxLineLen
+                || countSentences(closingLine) > MAX_NPC_SENTENCES) {
+            log.warn("[DialogueValidator] compact closingLine 길이/문장수 위반(len={}, max={})",
                     closingLine.length(), maxLineLen);
             return Optional.empty();
         }
 
+        int maxChoiceWords = maxChoiceWordsForLevel(commLevel);
         List<DialogueTurn> turns = new ArrayList<>(4);
         for (int i = 0; i < 3; i++) {
             JsonNode t = turnsNode.get(i);
@@ -140,7 +145,10 @@ public class DialogueDraftValidator {
                 line = t.path("npcLine").asString("").trim();
             }
             String hint = t.path("hint").asString("").trim();
-            if (line.isEmpty() || line.length() > maxLineLen || hint.isEmpty()) {
+            if (line.isEmpty()
+                    || line.length() > maxLineLen
+                    || countSentences(line) > MAX_NPC_SENTENCES
+                    || hint.isEmpty()) {
                 log.warn("[DialogueValidator] compact turn {} line/hint 위반(len={})", turnNo, line.length());
                 return Optional.empty();
             }
@@ -154,8 +162,10 @@ public class DialogueDraftValidator {
             String noReaction = no.path("r").asString("").trim();
             String noEmoji = no.path("e").asString("").trim();
 
-            if (okText.isEmpty() || okReaction.isEmpty() || noText.isEmpty() || noReaction.isEmpty()) {
-                log.warn("[DialogueValidator] compact turn {} 선택지 필수 필드 누락", turnNo);
+            if (okText.isEmpty() || okReaction.isEmpty() || noText.isEmpty() || noReaction.isEmpty()
+                    || countWords(okText) > maxChoiceWords || countWords(noText) > maxChoiceWords) {
+                log.warn("[DialogueValidator] compact turn {} 선택지 필수 필드 또는 어절 수 위반(okWords={}, noWords={}, maxWords={})",
+                        turnNo, countWords(okText), countWords(noText), maxChoiceWords);
                 return Optional.empty();
             }
             if (okEmoji.isEmpty()) {
@@ -190,10 +200,11 @@ public class DialogueDraftValidator {
         return Optional.of(new SessionDialogueDraft(placeCode, emotion, List.copyOf(turns), false));
     }
 
-    private List<DialogueChoice> parseStandardChoices(JsonNode choicesNode) {
+    private List<DialogueChoice> parseStandardChoices(JsonNode choicesNode, int commLevel) {
         List<DialogueChoice> choices = new ArrayList<>(choicesNode.size());
         int correctCount = 0;
         boolean hasUnknown = false;
+        int maxChoiceWords = maxChoiceWordsForLevel(commLevel);
 
         for (int j = 0; j < choicesNode.size(); j++) {
             JsonNode c = choicesNode.get(j);
@@ -203,6 +214,11 @@ public class DialogueDraftValidator {
                 return null;
             }
             boolean isUnknown = c.path("isUnknown").asBoolean(false) || text.contains("모르겠");
+            if (!isUnknown && countWords(text) > maxChoiceWords) {
+                log.warn("[DialogueValidator] 선택지 어절 수 위반(text='{}', words={}, max={})",
+                        text, countWords(text), maxChoiceWords);
+                return null;
+            }
             boolean isCorrect = !isUnknown && c.path("isCorrect").asBoolean(false);
             if (isCorrect) {
                 correctCount++;
@@ -302,12 +318,41 @@ public class DialogueDraftValidator {
         return List.copyOf(choices);
     }
 
-    private static int maxLineLengthForLevel(int commLevel) {
+    public static int maxLineLengthForLevel(int commLevel) {
         return switch (commLevel) {
             case 1 -> 55;
             case 3 -> 100;
             default -> 75;
         };
+    }
+
+    public static int maxChoiceWordsForLevel(int commLevel) {
+        return switch (commLevel) {
+            case 1 -> 4;
+            case 3 -> 10;
+            default -> 7;
+        };
+    }
+
+    public static int countSentences(String text) {
+        if (text == null || text.isBlank()) {
+            return 0;
+        }
+        String[] segments = text.trim().split("[.!?]+");
+        int count = 0;
+        for (String segment : segments) {
+            if (!segment.isBlank()) {
+                count++;
+            }
+        }
+        return Math.max(1, count);
+    }
+
+    private static int countWords(String text) {
+        if (text == null || text.isBlank()) {
+            return 0;
+        }
+        return text.trim().split("\\s+").length;
     }
 
     private static <E extends Enum<E>> E parseEnum(String raw, Class<E> enumType, E defaultValue) {

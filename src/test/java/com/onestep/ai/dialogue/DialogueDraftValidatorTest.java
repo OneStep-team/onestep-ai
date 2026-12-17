@@ -24,7 +24,7 @@ class DialogueDraftValidatorTest {
                 {
                   "turnNo": 1,
                   "turnRole": "EMOTION",
-                  "npcLine": "안녕! 나 오늘 그네 타고 신났어. 내 표정이 어때?",
+                  "npcLine": "나 오늘 그네 타고 진짜 신났는데 내 표정이 어때?",
                   "hint": "내 입이 활짝 웃고 있어!",
                   "choices": [
                     {"index": 1, "text": "기뻐 보여", "emoji": "😄", "isCorrect": true, "npcReaction": "맞아! 정말 기뻐!"},
@@ -130,5 +130,24 @@ class DialogueDraftValidatorTest {
         String forbiddenCompact = compactJson.replace("지금은 웃고 있는 게 아니야~", "틀렸어! 다시 해봐.");
         assertThat(validator.parseAndValidate(forbiddenCompact, PlaceCode.PLAYGROUND, EmotionType.ANGRY, 2))
                 .isEmpty();
+    }
+
+    @Test
+    void rejectsMultiSentenceNpcLineAndOversizedChoicesForCommLevel() {
+        String threeSentences = VALID_DRAFT_JSON.replace(
+                "나 오늘 그네 타고 진짜 신났는데 내 표정이 어때?",
+                "안녕! 나 오늘 그네 탔어. 기분이 어때?"
+        );
+        assertThat(validator.parseAndValidate(threeSentences, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 2))
+                .isEmpty();
+
+        String longChoiceJson = VALID_DRAFT_JSON.replace(
+                "기뻐 보여",
+                "오늘 날씨가 좋아서 기뻐 보여"
+        );
+        assertThat(validator.parseAndValidate(longChoiceJson, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 1))
+                .isEmpty();
+        assertThat(validator.parseAndValidate(longChoiceJson, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 3))
+                .isPresent();
     }
 }

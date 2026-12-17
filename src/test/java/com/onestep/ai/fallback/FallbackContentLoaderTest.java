@@ -6,6 +6,7 @@ import com.onestep.ai.common.model.ClosingChoice;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.common.model.TurnRole;
+import com.onestep.ai.dialogue.DialogueDraftValidator;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -91,6 +92,22 @@ class FallbackContentLoaderTest {
         assertValidDefaultDraft(draft, PlaceCode.BAKERY);
     }
 
+    @Test
+    void adaptsFallbackDraftToCommLevel1And3() {
+        SessionDialogueDraft l1Playground = loader.load(PlaceCode.PLAYGROUND, null, 1);
+        assertValidDefaultDraft(l1Playground, PlaceCode.PLAYGROUND);
+        for (int i = 0; i < 3; i++) {
+            assertThat(l1Playground.turns().get(i).choices().get(0).text().split("\\s+").length)
+                    .isLessThanOrEqualTo(DialogueDraftValidator.maxChoiceWordsForLevel(1));
+        }
+
+        SessionDialogueDraft l3Bakery = loader.load(PlaceCode.BAKERY, null, 3);
+        assertValidDefaultDraft(l3Bakery, PlaceCode.BAKERY);
+        assertThat(l3Bakery.turns().get(1).npcLine()).contains("생일");
+        assertThat(l3Bakery.turns().get(1).choices().get(0).text().split("\\s+").length)
+                .isBetween(4, 7);
+    }
+
     private void assertValidDefaultDraft(SessionDialogueDraft draft, PlaceCode expectedPlace) {
         assertThat(draft.fallback()).isTrue();
         assertThat(draft.placeCode()).isEqualTo(expectedPlace);
@@ -103,6 +120,7 @@ class FallbackContentLoaderTest {
 
         for (int i = 0; i < 3; i++) {
             DialogueTurn turn = draft.turns().get(i);
+            assertThat(DialogueDraftValidator.countSentences(turn.npcLine())).isEqualTo(1);
             assertThat(turn.choices()).hasSize(3);
             assertThat(turn.choices().stream().filter(DialogueChoice::isUnknown).count()).isEqualTo(1);
             assertThat(turn.choices().stream().filter(c -> Boolean.TRUE.equals(c.isCorrect())).count()).isEqualTo(1);
@@ -116,6 +134,7 @@ class FallbackContentLoaderTest {
         }
 
         DialogueTurn closing = draft.turns().get(3);
+        assertThat(DialogueDraftValidator.countSentences(closing.npcLine())).isEqualTo(1);
         assertThat(closing.choices()).hasSize(2);
         assertThat(closing.choices()).allSatisfy(choice -> assertThat(choice.isCorrect()).isNull());
         assertThat(closing.choices().stream().map(DialogueChoice::closingChoice).toList())

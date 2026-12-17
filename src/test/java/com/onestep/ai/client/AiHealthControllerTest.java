@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.MediaType;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 @SpringBootTest(
@@ -36,8 +37,14 @@ class AiHealthControllerTest {
         assertThat(rawBody).contains(properties.chatModel());
         assertThat(rawBody).contains("whisper-1");
         assertThat(rawBody).contains("gpt-4o-mini-tts");
-        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, true, false).chatModel())
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).chatModel())
                 .isEqualTo("gpt-4.1");
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).evalModel())
+                .isEqualTo("gpt-4.1");
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).reportModel())
+                .isEqualTo("gpt-6-astra");
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).reportTimeoutSeconds())
+                .isEqualTo(60);
         if (properties.isApiKeyConfigured()) {
             assertThat(rawBody).doesNotContain(properties.apiKey());
         }
@@ -58,5 +65,19 @@ class AiHealthControllerTest {
         assertThat(response.fallback()).isFalse();
         assertThat(response.attempts()).isEqualTo(1);
         assertThat(String.valueOf(response.payload())).contains("MOCK_OK");
+    }
+
+    @Test
+    void returnsUniform400JsonErrorForMalformedEnumInput() {
+        RestClient client = RestClient.create("http://localhost:" + port);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.post()
+                        .uri("/api/ai/safety/check")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"source\":\"INVALID_SOURCE\",\"text\":\"안녕\"}")
+                        .retrieve()
+                        .body(String.class))
+                .isInstanceOf(HttpClientErrorException.BadRequest.class)
+                .satisfies(ex -> assertThat(ex.getMessage()).contains("\"status\":400").contains("BAD_REQUEST"));
     }
 }
