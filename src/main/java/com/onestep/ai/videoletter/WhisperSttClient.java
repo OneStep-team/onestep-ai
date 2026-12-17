@@ -3,6 +3,8 @@ package com.onestep.ai.videoletter;
 import com.onestep.ai.config.GmsAiProperties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,23 +68,36 @@ public class WhisperSttClient {
             body.add("prompt", promptHint.trim());
         }
 
+        Future<String> future = (aiAsyncExecutor instanceof ExecutorService es)
+                ? es.submit(() -> gmsRestClient.post()
+                        .uri("/audio/transcriptions")
+                        .contentType(MediaType.MULTIPART_FORM_DATA)
+                        .body(body)
+                        .retrieve()
+                        .body(String.class))
+                : CompletableFuture.supplyAsync(() ->
+                        gmsRestClient.post()
+                                .uri("/audio/transcriptions")
+                                .contentType(MediaType.MULTIPART_FORM_DATA)
+                                .body(body)
+                                .retrieve()
+                                .body(String.class),
+                        aiAsyncExecutor
+                );
         try {
-            String rawResponse = CompletableFuture.supplyAsync(() ->
-                    gmsRestClient.post()
-                            .uri("/audio/transcriptions")
-                            .contentType(MediaType.MULTIPART_FORM_DATA)
-                            .body(body)
-                            .retrieve()
-                            .body(String.class),
-                    aiAsyncExecutor
-            ).get(properties.timeoutSeconds(), TimeUnit.SECONDS);
+            String rawResponse = future.get(properties.timeoutSeconds(), TimeUnit.SECONDS);
 
             if (rawResponse == null || rawResponse.isBlank()) {
                 return "";
             }
             JsonNode node = jsonMapper.readTree(rawResponse);
             return node.path("text").asString("").trim();
+        } catch (InterruptedException ex) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            return "";
         } catch (Exception ex) {
+            future.cancel(true);
             log.warn("[WhisperStt] STT 변환 실패: bytes={}, reason={}", audioBytes.length, ex.getMessage());
             return "";
         }

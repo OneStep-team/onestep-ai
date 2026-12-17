@@ -95,7 +95,6 @@ public class AiHealthController {
     }
 
     public record PromptTestRequest(
-            String prompt,
             PlaceCode placeCode
     ) {
     }

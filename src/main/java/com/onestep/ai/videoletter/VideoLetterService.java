@@ -352,7 +352,7 @@ public class VideoLetterService {
         VideoLetterSessionTracker.SessionAttemptSummary summary =
                 sessionTracker.recordAttempt(req.sessionId(), record);
 
-        boolean showModel = (exceptionType == ExceptionType.NO_RESPONSE) || (req.attemptNo() == 2);
+        boolean showModel = (exceptionType == ExceptionType.NO_RESPONSE);
         return new VideoLetterEvaluateResponse(
                 req.attemptNo(), req.isGuided(), req.targetEmotion(), req.detectedEmotion(),
                 clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact,

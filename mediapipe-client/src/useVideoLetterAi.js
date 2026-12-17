@@ -12,7 +12,8 @@ let loadingPromise = null;
 export async function preloadFaceLandmarker({
   wasmPath = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
   modelAssetPath = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-  delegate = 'GPU'
+  delegate = 'GPU',
+  visionLoader = () => import('@mediapipe/tasks-vision')
 } = {}) {
   if (cachedLandmarker) {
     return cachedLandmarker;
@@ -22,19 +23,24 @@ export async function preloadFaceLandmarker({
   }
 
   loadingPromise = (async () => {
-    const vision = await import('@mediapipe/tasks-vision');
-    const filesetResolver = await vision.FilesetResolver.forVisionTasks(wasmPath);
-    cachedLandmarker = await vision.FaceLandmarker.createFromOptions(filesetResolver, {
-      baseOptions: {
-        modelAssetPath,
-        delegate
-      },
-      outputFaceBlendshapes: true,
-      outputFacialTransformationMatrixes: false,
-      runningMode: 'VIDEO',
-      numFaces: 1
-    });
-    return cachedLandmarker;
+    try {
+      const vision = await visionLoader();
+      const filesetResolver = await vision.FilesetResolver.forVisionTasks(wasmPath);
+      cachedLandmarker = await vision.FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: {
+          modelAssetPath,
+          delegate
+        },
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: false,
+        runningMode: 'VIDEO',
+        numFaces: 1
+      });
+      return cachedLandmarker;
+    } catch (err) {
+      loadingPromise = null;
+      throw err;
+    }
   })();
 
   return loadingPromise;
@@ -51,6 +57,7 @@ export function useVideoLetterAi() {
   let running = false;
   let isNpcSpeaking = false;
   let mediaRecorder = null;
+  let currentAudioStream = null;
   let audioChunks = [];
   let audioContext = null;
   let analyserNode = null;
@@ -62,9 +69,41 @@ export function useVideoLetterAi() {
   let activeRmsSum = 0;
   let activeRmsCount = 0;
 
+  function startRecorder(stream) {
+    if (!stream || typeof MediaRecorder === 'undefined') {
+      return;
+    }
+    const recorder = new MediaRecorder(stream);
+    mediaRecorder = recorder;
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        audioChunks.push(ev.data);
+      }
+    };
+    recorder.start(250);
+  }
+
+  function discardActiveRecorder() {
+    if (!mediaRecorder) {
+      return;
+    }
+    const oldRecorder = mediaRecorder;
+    mediaRecorder = null;
+    oldRecorder.ondataavailable = null;
+    oldRecorder.onstop = null;
+    if (oldRecorder.state !== 'inactive') {
+      try {
+        oldRecorder.stop();
+      } catch {
+        // ignore stop errors when resetting after NO_RESPONSE
+      }
+    }
+  }
+
   async function startHandsFreeSession({
     videoElement,
     audioStream = null,
+    landmarker: providedLandmarker = null,
     commLevel = 2,
     targetEmotion = 'HAPPY',
     npcSide = 'LEFT',
@@ -79,7 +118,7 @@ export function useVideoLetterAi() {
     if (running) {
       await stopAndBuildPayload();
     }
-    const landmarker = await preloadFaceLandmarker();
+    const landmarker = providedLandmarker || (await preloadFaceLandmarker());
     const timings = getLevelTimings(commLevel);
     tracker = createSessionTracker({
       targetEmotion,
@@ -90,20 +129,13 @@ export function useVideoLetterAi() {
       preSpeechBufferMs: timings.preSpeechBufferMs
     });
     vad = createVoiceActivityDetector({ commLevel });
+    currentAudioStream = audioStream;
     audioChunks = [];
     activeRmsSum = 0;
     activeRmsCount = 0;
     running = true;
 
-    if (audioStream && typeof MediaRecorder !== 'undefined') {
-      mediaRecorder = new MediaRecorder(audioStream);
-      mediaRecorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          audioChunks.push(ev.data);
-        }
-      };
-      mediaRecorder.start(250);
-    }
+    startRecorder(currentAudioStream);
 
     if (audioStream && typeof AudioContext !== 'undefined') {
       audioContext = new AudioContext();
@@ -155,9 +187,11 @@ export function useVideoLetterAi() {
           }
           vad.reset();
           tracker.reset();
+          discardActiveRecorder();
           audioChunks = [];
           activeRmsSum = 0;
           activeRmsCount = 0;
+          startRecorder(currentAudioStream);
         }
       }
 
@@ -197,12 +231,15 @@ export function useVideoLetterAi() {
     }
 
     let audioBlob = null;
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    const activeRecorder = mediaRecorder;
+    mediaRecorder = null;
+    currentAudioStream = null;
+    if (activeRecorder && activeRecorder.state !== 'inactive') {
       audioBlob = await new Promise((resolve) => {
-        mediaRecorder.onstop = () => {
-          resolve(audioChunks.length > 0 ? new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' }) : null);
+        activeRecorder.onstop = () => {
+          resolve(audioChunks.length > 0 ? new Blob(audioChunks, { type: activeRecorder.mimeType || 'audio/webm' }) : null);
         };
-        mediaRecorder.stop();
+        activeRecorder.stop();
       });
     }
 

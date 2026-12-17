@@ -558,6 +558,10 @@ CREATE TABLE child_learning_profiles (
 - **리포트 계약 `detail` 단일화 반영 (2026-12-17)**:
   - `ReportGenerateResponse`에서 최상위 `metrics`(`ClinicalMetricsSummary`) 필드를 제거(13필드 → 12필드)하고, `ClinicalMetricsAnalyzer`/`ClinicalMetricsSummary`는 AI 서버 내부 환각 방지·프롬프트 근거 계산 전용으로 유지.
   - BE `guardian_reports`는 `detail (JSON)` 1컬럼만 추가 저장하며, 대시보드 차트 수치는 7~9번 테이블 SQL 집계로 단일화. (`./gradlew test` **97/97 PASS**, `node --test` **7/7 PASS** 재검증 완료)
+- **2차 `ponytail-audit` 비의도 버그·성능·동시성 일괄 보완 (2026-12-17, #7 DB JSON 우선순위 설계 의도 외 8건 수정)**:
+  - **브라우저(`useVideoLetterAi.js`)**: `NO_RESPONSE` 시 `MediaRecorder` 재시작(새 WebM 헤더 보장) 및 `preloadFaceLandmarker` 실패 시 `loadingPromise` 초기화 재시도 가능 처리 (`videoLetterAi.test.js` **9/9 PASS**).
+  - **영상편지(`VideoLetterService`, `VideoLetterSessionTracker`, `CoachingAudioCache`)**: 2차 시도 `NO_FACE` 시 `showModelAnswer=false` 고정 및 `NO_FACE` 오답 미산입, `getGlobalCoachingPack()` 8종 병렬 합성, `prepareSession` 캐시 `computeIfPresent` 원자적 교체.
+  - **HTTP 타임아웃·취소·가드레일(`GmsAiConfig`, `AiResilientExecutor`, `WhisperSttClient`, `OpenAiTtsClient`, `TopicPromptSummarizerService`, `AiHealthController`)**: `gmsOpenAiRestClient` connect(`5s`)/read(`timeoutSeconds`) 타임아웃 및 `future.cancel(true)` 추가, 주제 요약 `@SystemMessage/@UserMessage` 분리로 안전 검사 1회 단일화, 미사용 `PromptTestRequest.prompt` 정리.
 - **`ponytail-audit` 품질·부하·보안 하드닝 추가 반영 (의도된 설계 #12, #14, #15 제외 12건 전부 수정)**:
   - **부하/동시성(#1, #7, #13)**: `aiAsyncExecutor` Java 21 가상 스레드 전환(스레드 풀 데드락 제거), `CoachingAudioCache` 전역 캐시 `computeIfAbsent` 싱글플라이트 & `prepareSession` 인사 외 힌트/축하 진정한 비동기 처리, `FallbackContentLoader` classpath 캐싱
   - **안전/보안(#2, #4, #6, #8)**: `SafetyGuardService` Tier-2 `risk=true` 시 Fail-Closed(`ANXIETY` 폴백), `POST /api/ai/health/prompt-test` 고정 1줄 프롬프트 제한, `DialogueSessionService` 비동기 리파인 `comm_level` 글자수 제한 추가, `TopicPromptSummarizerService` LangChain4j `AiServices` + `SafetyInputGuardrail` 실연동

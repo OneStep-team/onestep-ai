@@ -107,15 +107,25 @@ public class CoachingAudioCache {
     }
 
     public List<FeedbackAudioClip> getGlobalCoachingPack() {
-        List<FeedbackAudioClip> clips = new ArrayList<>();
+        List<String> keys = new ArrayList<>(8);
+        List<CompletableFuture<FeedbackAudioClip>> futures = new ArrayList<>(8);
         for (ExpressionCue cue : ExpressionCue.values()) {
             if (cue == ExpressionCue.NONE) {
                 continue;
             }
-            clips.add(getExpressionCoachingClip(cue, true));
+            String key = "CUE_" + cue.name();
+            keys.add(key);
+            futures.add(startGlobalSynthesis("EXPRESSION_COACHING", key, cue.koreanHint()));
         }
-        clips.add(getExpressionOkPrefix(true));
-        clips.add(getSpeechOkPrefix(true));
+        keys.add("BRIDGE_EXPRESSION_OK");
+        futures.add(startGlobalSynthesis("EXPRESSION_OK_PREFIX", "BRIDGE_EXPRESSION_OK", EXPRESSION_OK_TEXT));
+        keys.add("BRIDGE_SPEECH_OK");
+        futures.add(startGlobalSynthesis("SPEECH_OK_PREFIX", "BRIDGE_SPEECH_OK", SPEECH_OK_TEXT));
+
+        List<FeedbackAudioClip> clips = new ArrayList<>(futures.size());
+        for (int i = 0; i < futures.size(); i++) {
+            clips.add(awaitGlobalSynthesis(keys.get(i), futures.get(i)));
+        }
         return List.copyOf(clips);
     }
 
@@ -184,9 +194,9 @@ public class CoachingAudioCache {
         );
         if (sessionId != null) {
             scenarioCache.put(sessionId, initialBundle);
-            CompletableFuture.allOf(hintFuture, successFuture).thenRun(() -> {
-                if (scenarioCache.getIfPresent(sessionId) != null) {
-                    scenarioCache.put(sessionId, new ScenarioAudioBundle(
+            CompletableFuture.allOf(hintFuture, successFuture).thenRun(() ->
+                    scenarioCache.asMap().computeIfPresent(sessionId, (id, existing) -> existing == initialBundle
+                            ? new ScenarioAudioBundle(
                             greetingText,
                             greetingClip,
                             speechHintText,
@@ -197,9 +207,9 @@ public class CoachingAudioCache {
                             topicTitle,
                             emotion,
                             commLevel
-                    ));
-                }
-            });
+                    )
+                            : existing)
+            );
         }
 
         return new PrepareVideoLetterResponse(
@@ -282,9 +292,17 @@ public class CoachingAudioCache {
             }
             return new FeedbackAudioClip(kind, text, null, "audio/mpeg");
         }
-        CompletableFuture<FeedbackAudioClip> future = globalInFlightCache.computeIfAbsent(key, ignored ->
+        CompletableFuture<FeedbackAudioClip> future = startGlobalSynthesis(kind, key, text);
+        return awaitGlobalSynthesis(key, future);
+    }
+
+    private CompletableFuture<FeedbackAudioClip> startGlobalSynthesis(String kind, String key, String text) {
+        return globalInFlightCache.computeIfAbsent(key, ignored ->
                 CompletableFuture.supplyAsync(() -> synthesizeClip(kind, text, true), aiAsyncExecutor)
         );
+    }
+
+    private FeedbackAudioClip awaitGlobalSynthesis(String key, CompletableFuture<FeedbackAudioClip> future) {
         FeedbackAudioClip clip = future.join();
         if (clip.audioBase64() == null) {
             globalInFlightCache.remove(key, future);

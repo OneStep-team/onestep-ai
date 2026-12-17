@@ -4,6 +4,8 @@ import com.onestep.ai.config.GmsAiProperties;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
@@ -74,11 +76,11 @@ public class AiResilientExecutor {
                 );
             }
 
+            Future<T> future = (aiAsyncExecutor instanceof ExecutorService es)
+                    ? es.submit(aiCall::get)
+                    : CompletableFuture.supplyAsync(aiCall, aiAsyncExecutor);
             try {
-                CompletableFuture<T> future = CompletableFuture.supplyAsync(aiCall, aiAsyncExecutor);
-                T result = future
-                        .orTimeout(remainingMs, TimeUnit.MILLISECONDS)
-                        .join();
+                T result = future.get(remainingMs, TimeUnit.MILLISECONDS);
 
                 if (result != null && validator.test(result)) {
                     return AiExecutionResult.success(result, attempt, elapsedMs(startNanos));
@@ -86,7 +88,19 @@ public class AiResilientExecutor {
 
                 lastFailureReason = "VALIDATION_FAILED";
                 log.warn("[AI Executor] 응답 검증 실패 (attempt={}/{}).", attempt, maxAttempts);
+            } catch (InterruptedException ex) {
+                future.cancel(true);
+                Thread.currentThread().interrupt();
+                lastFailureReason = "INTERRUPTED";
+                log.warn("[AI Executor] AI 호출 인터럽트 (attempt={}/{})", attempt, maxAttempts);
+                return AiExecutionResult.fallback(
+                        fallbackSupplier.get(),
+                        attempt,
+                        elapsedMs(startNanos),
+                        lastFailureReason
+                );
             } catch (Exception ex) {
+                future.cancel(true);
                 if (isTimeout(ex)) {
                     lastFailureReason = "TIMEOUT";
                     log.warn("[AI Executor] AI 호출 타임아웃 ({}ms 초과, attempt={}/{}) -> 즉시 Fallback 전환.",

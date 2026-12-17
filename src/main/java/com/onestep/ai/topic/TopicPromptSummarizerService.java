@@ -13,6 +13,7 @@ import com.onestep.ai.safety.SafetyInputGuardrail;
 import dev.langchain4j.guardrail.InputGuardrailException;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -32,7 +33,15 @@ public class TopicPromptSummarizerService {
     );
 
     interface TopicSummarizerAi {
-        String summarize(@UserMessage String prompt);
+        @SystemMessage("""
+                당신은 발달장애 아동 사회성 연습 주제 구조화 도우미입니다.
+                보호자가 입력한 요청을 장소에 맞는 연습 주제 JSON으로 핵심만 요약하세요.
+                targetSkill은 반드시 다음 6개 중 하나만 선택하세요: 감정 공감, 위로하기, 함께 화내주기, 놀람 반응하기, 정중한 거절, 차례 기다리기.
+                difficulty는 1~3 정수입니다.
+                비난 표현("틀렸어" 등)과 폭력 묘사는 절대 쓰지 말고, 순수 JSON만 반환하세요:
+                {"title":"20자 이내 제목","npcEmotion":"HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL","situation":"핵심 상황 1~2문장","targetSkill":"표준6종중1개","difficulty":1}
+                """)
+        String summarize(@UserMessage String userPrompt);
     }
 
     private final GmsAiProperties properties;
@@ -68,30 +77,19 @@ public class TopicPromptSummarizerService {
                 ? request
                 : new TopicSummarizeRequest(PlaceCode.PLAYGROUND, "", null);
 
-        SafetyCheckResult safety = safetyGuardService.checkText(req.rawGuardianPrompt());
-        if (safety.blocked()) {
-            return new TopicSummarizeResponse(
-                    null,
-                    req.preferredEmotion() != null ? req.preferredEmotion() : EmotionType.NEUTRAL,
-                    null,
-                    "감정 공감",
-                    1,
-                    false,
-                    true,
-                    safety.stabilizingMessage(),
-                    elapsedMs(startNanos)
-            );
-        }
-
         if (req.rawGuardianPrompt().isBlank()) {
             return deterministicSummary(req, false, elapsedMs(startNanos));
         }
 
         if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
+            SafetyCheckResult safety = safetyGuardService.checkText(req.rawGuardianPrompt());
+            if (safety.blocked()) {
+                return blockedResponse(req, safety.stabilizingMessage(), elapsedMs(startNanos));
+            }
             return deterministicSummary(req, false, elapsedMs(startNanos));
         }
 
-        String prompt = buildPrompt(req);
+        String prompt = buildUserPrompt(req);
         AiExecutionResult<TopicSummarizeResponse> result = resilientExecutor.execute(
                 () -> callAndParse(prompt, req),
                 res -> res != null && (res.blocked() || (res.title() != null && !res.title().isBlank()
@@ -119,23 +117,31 @@ public class TopicPromptSummarizerService {
         );
     }
 
+    private static TopicSummarizeResponse blockedResponse(
+            TopicSummarizeRequest req,
+            String stabilizingMessage,
+            long elapsedMs
+    ) {
+        return new TopicSummarizeResponse(
+                null,
+                req.preferredEmotion() != null ? req.preferredEmotion() : EmotionType.NEUTRAL,
+                null,
+                "감정 공감",
+                1,
+                false,
+                true,
+                stabilizingMessage,
+                elapsedMs
+        );
+    }
+
     private TopicSummarizeResponse callAndParse(String prompt, TopicSummarizeRequest req) {
         String raw;
         try {
             raw = summarizerAi.summarize(prompt);
         } catch (InputGuardrailException ex) {
             if (ex.getCause() instanceof SafetyBlockedException blockedEx) {
-                return new TopicSummarizeResponse(
-                        null,
-                        req.preferredEmotion() != null ? req.preferredEmotion() : EmotionType.NEUTRAL,
-                        null,
-                        "감정 공감",
-                        1,
-                        false,
-                        true,
-                        blockedEx.getSafetyResult().stabilizingMessage(),
-                        0L
-                );
+                return blockedResponse(req, blockedEx.getSafetyResult().stabilizingMessage(), 0L);
             }
             throw ex;
         }
@@ -160,21 +166,15 @@ public class TopicPromptSummarizerService {
         return new TopicSummarizeResponse(title, emotion, situation, targetSkill, difficulty, false, false, null, 0L);
     }
 
-    private String buildPrompt(TopicSummarizeRequest req) {
+    private String buildUserPrompt(TopicSummarizeRequest req) {
         String placeLabel = req.placeCode() == PlaceCode.BAKERY ? "빵집(지유)" : "놀이터(민수)";
         String preferredHint = req.preferredEmotion() != null
                 ? "우선 감정 힌트: " + req.preferredEmotion().name()
                 : "감정 자동 선택(HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL)";
 
         return """
-                당신은 발달장애 아동 사회성 연습 주제 구조화 도우미입니다.
-                보호자가 입력한 요청을 장소(%s)에 맞는 연습 주제 JSON으로 핵심만 요약하세요.
+                장소: %s
                 %s
-                targetSkill은 반드시 다음 6개 중 하나만 선택하세요: 감정 공감, 위로하기, 함께 화내주기, 놀람 반응하기, 정중한 거절, 차례 기다리기.
-                difficulty는 1~3 정수입니다.
-                비난 표현("틀렸어" 등)과 폭력 묘사는 절대 쓰지 말고, 순수 JSON만 반환하세요:
-                {"title":"20자 이내 제목","npcEmotion":"HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL","situation":"핵심 상황 1~2문장","targetSkill":"표준6종중1개","difficulty":1}
-
                 보호자 입력: %s
                 """.formatted(placeLabel, preferredHint, req.rawGuardianPrompt());
     }

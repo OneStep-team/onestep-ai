@@ -2,7 +2,12 @@ package com.onestep.ai.topic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -41,14 +46,14 @@ class TopicPromptSummarizerServiceTest {
 
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
         JsonMapper mapper = JsonMapper.builder().build();
-        SafetyGuardService safetyGuardService = new SafetyGuardService(
+        SafetyGuardService safetyGuardService = spy(new SafetyGuardService(
                 new RuleBasedSafetyDetector(),
                 new StabilizingMessageCatalog(),
                 props,
                 fastModel,
                 executor,
                 mapper
-        );
+        ));
 
         TopicPromptSummarizerService service = new TopicPromptSummarizerService(
                 props,
@@ -69,11 +74,12 @@ class TopicPromptSummarizerServiceTest {
         assertThat(ok.fallback()).isFalse();
         assertThat(ok.title()).isEqualTo("미끄럼틀 차례 연습");
         assertThat(ok.targetSkill()).isEqualTo("함께 화내주기");
+        verify(safetyGuardService, times(1)).checkText(anyString());
 
         ChatModel unusedModel = mock(ChatModel.class);
-        SafetyGuardService unusedSafety = new SafetyGuardService(
+        SafetyGuardService unusedSafety = spy(new SafetyGuardService(
                 new RuleBasedSafetyDetector(), new StabilizingMessageCatalog(), props, unusedModel, executor, mapper
-        );
+        ));
         TopicPromptSummarizerService blockedService = new TopicPromptSummarizerService(
                 props, unusedModel, new AiResilientExecutor(props, executor),
                 unusedSafety, new SafetyInputGuardrail(unusedSafety), new ChildSafeJsonOutputGuardrail(mapper), mapper
@@ -83,6 +89,9 @@ class TopicPromptSummarizerServiceTest {
         ));
         assertThat(blocked.blocked()).isTrue();
         assertThat(blocked.stabilizingMessage()).contains("어른");
-        verifyNoInteractions(unusedModel);
+        verify(unusedSafety, times(1)).checkText(anyString());
+        verify(unusedModel, never()).chat(any(ChatRequest.class));
+        verify(unusedModel, never()).chat(anyString());
+        verify(unusedModel, never()).doChat(any(ChatRequest.class));
     }
 }

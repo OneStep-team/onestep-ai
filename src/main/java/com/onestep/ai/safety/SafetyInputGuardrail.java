@@ -37,7 +37,7 @@ public class SafetyInputGuardrail implements InputGuardrail {
 
         if (request.requestParams() != null && request.requestParams().variables() != null) {
             for (Map.Entry<String, Object> entry : request.requestParams().variables().entrySet()) {
-                if (entry.getValue() instanceof String value && !value.isBlank()) {
+                if (entry.getValue() instanceof String value && !value.isBlank() && !userText.contains(value)) {
                     SafetyCheckResult varResult = safetyGuardService.checkText(value);
                     if (varResult.blocked()) {
                         return fatal(varResult.stabilizingMessage(), new SafetyBlockedException(varResult));

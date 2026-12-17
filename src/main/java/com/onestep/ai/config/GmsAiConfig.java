@@ -5,6 +5,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.openai.OpenAiChatModel;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -13,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -45,7 +47,15 @@ public class GmsAiConfig {
 
     @Bean(name = "gmsOpenAiRestClient")
     public RestClient gmsOpenAiRestClient(RestClient.Builder builder, GmsAiProperties props) {
-        RestClient.Builder configured = builder.baseUrl(props.baseUrl());
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(props.timeoutSeconds()));
+
+        RestClient.Builder configured = builder
+                .baseUrl(props.baseUrl())
+                .requestFactory(requestFactory);
         if (props.isApiKeyConfigured()) {
             configured.defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + props.apiKey());
         }

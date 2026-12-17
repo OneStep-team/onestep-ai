@@ -123,8 +123,21 @@ class VideoLetterServiceTest {
         assertThat(noFace.isExpressionOk()).isNull();
         assertThat(noFace.isSpeechOk()).isNull();
         assertThat(noFace.showModelAnswer()).isFalse();
-        assertThat(noFace.totalWrongCount()).isEqualTo(1);
+        assertThat(noFace.totalWrongCount()).isEqualTo(0);
         verifyNoInteractions(evalModel, ttsClient);
+
+        VideoLetterEvaluateResponse noFaceAttempt2 = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                10L, 2, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                null, 0.0, 0.0, false, ExpressionCue.FACE_NOT_VISIBLE, ExceptionType.NO_FACE,
+                null, null, null, null, true
+        ), null);
+
+        assertThat(noFaceAttempt2.failureReason()).isEqualTo(VideoLetterFailureReason.NO_FACE);
+        assertThat(noFaceAttempt2.showModelAnswer()).isFalse();
+        assertThat(noFaceAttempt2.modelAnswerSpeech()).isNull();
+        assertThat(noFaceAttempt2.modelAnswerExpressionGuide()).isNull();
+        assertThat(noFaceAttempt2.totalWrongCount()).isEqualTo(0);
 
         VideoLetterEvaluateResponse blocked = bundle.service().evaluate(new VideoLetterEvaluateRequest(
                 10L, 1, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
@@ -136,7 +149,7 @@ class VideoLetterServiceTest {
         assertThat(blocked.isBlocked()).isTrue();
         assertThat(blocked.failureReason()).isEqualTo(VideoLetterFailureReason.SAFETY_BLOCKED);
         assertThat(blocked.alertCategory()).isEqualTo(AlertCategory.SELF_HARM);
-        assertThat(blocked.totalWrongCount()).isEqualTo(2);
+        assertThat(blocked.totalWrongCount()).isEqualTo(1);
         verifyNoInteractions(evalModel, ttsClient);
     }
 

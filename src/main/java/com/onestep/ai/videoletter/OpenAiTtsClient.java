@@ -6,6 +6,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,22 +56,35 @@ public class OpenAiTtsClient {
                 "response_format", "mp3"
         );
 
+        Future<byte[]> future = (aiAsyncExecutor instanceof ExecutorService es)
+                ? es.submit(() -> gmsRestClient.post()
+                        .uri("/audio/speech")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(payload)
+                        .retrieve()
+                        .body(byte[].class))
+                : CompletableFuture.supplyAsync(() ->
+                        gmsRestClient.post()
+                                .uri("/audio/speech")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .body(payload)
+                                .retrieve()
+                                .body(byte[].class),
+                        aiAsyncExecutor
+                );
         try {
-            byte[] audio = CompletableFuture.supplyAsync(() ->
-                    gmsRestClient.post()
-                            .uri("/audio/speech")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .body(payload)
-                            .retrieve()
-                            .body(byte[].class),
-                    aiAsyncExecutor
-            ).get(TTS_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            byte[] audio = future.get(TTS_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
             if (audio == null || audio.length == 0) {
                 return Optional.empty();
             }
             return Optional.of(audio);
+        } catch (InterruptedException ex) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            return Optional.empty();
         } catch (Exception ex) {
+            future.cancel(true);
             log.warn("[OpenAiTts] TTS 음성 생성 실패(텍스트 코칭만 반환): model={}, reason={}",
                     properties.ttsModel(), ex.getMessage());
             return Optional.empty();

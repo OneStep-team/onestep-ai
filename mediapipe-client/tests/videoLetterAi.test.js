@@ -8,6 +8,7 @@ import {
 } from '../src/emotionClassifier.js';
 import { createSessionTracker, isLookingAtNpc } from '../src/eyeContactTracker.js';
 import { createVoiceActivityDetector, getLevelTimings } from '../src/voiceActivityDetector.js';
+import { preloadFaceLandmarker, useVideoLetterAi } from '../src/useVideoLetterAi.js';
 import { EXCEPTION_TYPES, EXPRESSION_CUES } from '../src/types.js';
 
 function createMockLandmarks({ gazeX = 0.5, mirrorX = true } = {}) {
@@ -229,4 +230,187 @@ test('NPC 발화 시간은 무응답 시간에 합산되지 않으며 tracker.re
   const afterReset = tracker.summarize({ audioDetected: true });
   assert.equal(afterReset.totalFrames, 1);
   assert.equal(afterReset.exceptionType, null);
+});
+
+test('preloadFaceLandmarker 일시 실패 후 loadingPromise를 초기화하여 재시도에 성공한다', async () => {
+  let calls = 0;
+  await assert.rejects(
+    preloadFaceLandmarker({
+      visionLoader: async () => {
+        calls++;
+        throw new Error('CDN temporary error');
+      }
+    }),
+    /CDN temporary error/
+  );
+
+  const mockLandmarker = { detectForVideo: () => ({ faceLandmarks: [], faceBlendshapes: [] }) };
+  const loaded = await preloadFaceLandmarker({
+    visionLoader: async () => {
+      calls++;
+      return {
+        FilesetResolver: { forVisionTasks: async () => ({}) },
+        FaceLandmarker: { createFromOptions: async () => mockLandmarker }
+      };
+    }
+  });
+  assert.equal(calls, 2);
+  assert.equal(loaded, mockLandmarker);
+});
+
+test('NO_RESPONSE 후 MediaRecorder를 재시작해 새 WebM 헤더부터 정상 녹음한다', async () => {
+  const origPerf = globalThis.performance;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origAudioContext = globalThis.AudioContext;
+  const origMediaRecorder = globalThis.MediaRecorder;
+  const origBlob = globalThis.Blob;
+
+  let nowMs = 0;
+  let nextTick = null;
+  let rmsSample = 0.002;
+  let seq = 0;
+  const instances = [];
+
+  globalThis.performance = { now: () => nowMs };
+  globalThis.requestAnimationFrame = (fn) => {
+    nextTick = fn;
+    return ++seq;
+  };
+  globalThis.cancelAnimationFrame = () => {
+    nextTick = null;
+  };
+  globalThis.AudioContext = class {
+    constructor() {
+      this.state = 'running';
+    }
+    createMediaStreamSource() {
+      return { connect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 8,
+        getFloatTimeDomainData(buf) {
+          buf.fill(rmsSample);
+        }
+      };
+    }
+    async close() {
+      this.state = 'closed';
+    }
+  };
+  globalThis.MediaRecorder = class {
+    constructor() {
+      this.id = instances.length + 1;
+      this.state = 'inactive';
+      this.mimeType = 'audio/webm';
+      this.ondataavailable = null;
+      this.onstop = null;
+      instances.push(this);
+    }
+    start() {
+      this.state = 'recording';
+      // WebM 첫 청크에만 포함되는 파일 헤더 시뮬레이션
+      if (this.ondataavailable) {
+        this.ondataavailable({ data: { size: 10, tag: `HEADER_${this.id}` } });
+      }
+    }
+    emitSpeechChunk(tag) {
+      if (this.ondataavailable && this.state === 'recording') {
+        this.ondataavailable({ data: { size: 20, tag } });
+      }
+    }
+    stop() {
+      this.state = 'inactive';
+      if (this.onstop) {
+        this.onstop();
+      }
+    }
+  };
+  globalThis.Blob = class {
+    constructor(parts, opts) {
+      this.parts = parts;
+      this.type = opts?.type;
+      this.size = parts.reduce((acc, p) => acc + (p.size || 0), 0);
+    }
+  };
+
+  try {
+    const ai = useVideoLetterAi();
+    const videoEl = { readyState: 2, currentTime: 0 };
+    const mockLandmarker = {
+      detectForVideo: () => ({
+        faceLandmarks: [[{ x: 0.5, y: 0.5 }, { x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }]],
+        faceBlendshapes: [{ categories: [{ categoryName: 'mouthSmileLeft', score: 0.85 }, { categoryName: 'mouthSmileRight', score: 0.85 }] }]
+      })
+    };
+
+    let noRespCount = 0;
+    let endedPayload = null;
+
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: {},
+      landmarker: mockLandmarker,
+      commLevel: 3, // noResponse=10000ms, vadSilenceEnd=3000ms
+      targetEmotion: 'HAPPY',
+      onNoResponse: () => {
+        noRespCount++;
+      },
+      onAutoSpeechEnded: (payload) => {
+        endedPayload = payload;
+      }
+    });
+
+    // 1) ambient 보정 (0 -> 600ms)
+    rmsSample = 0.002;
+    for (const t of [0, 600]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+
+    // 2) 10초 무응답 경과 -> NO_RESPONSE 발생 & MediaRecorder 재시작 확인
+    for (const t of [5600, 10800]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+    assert.equal(noRespCount, 1);
+    assert.equal(instances.length, 2);
+    assert.equal(instances[0].state, 'inactive');
+    assert.equal(instances[1].state, 'recording');
+
+    // 3) 새 녹음기에서 재보정 + 발화 + 침묵 종료
+    rmsSample = 0.002;
+    for (const t of [10900, 11500]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+    rmsSample = 0.12;
+    for (const t of [11600, 11900]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+      instances[1].emitSpeechChunk(`SPEECH_${t}`);
+    }
+    rmsSample = 0.002;
+    for (const t of [12000, 15200]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+
+    assert.ok(endedPayload);
+    assert.equal(endedPayload.audioBlob.parts[0].tag, 'HEADER_2');
+    assert.ok(endedPayload.audioBlob.parts.some((p) => p.tag === 'SPEECH_11900'));
+  } finally {
+    globalThis.performance = origPerf;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.AudioContext = origAudioContext;
+    globalThis.MediaRecorder = origMediaRecorder;
+    globalThis.Blob = origBlob;
+  }
 });

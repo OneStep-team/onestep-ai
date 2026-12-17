@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 세션별 영상편지 오답 횟수 및 상세 시도 이력 누적 추적기.
- * NO_RESPONSE(10~15초 무응답)는 발달장애 아동 배려 정책에 따라 오답 카운트에서 제외한다.
+ * NO_FACE·NO_RESPONSE 예외 시도는 발달장애 아동 배려 및 표정 측정 미성립 규약에 따라 오답 카운트에서 제외한다.
  */
 @Component
 public class VideoLetterSessionTracker {
@@ -56,7 +56,7 @@ public class VideoLetterSessionTracker {
         MutableSessionStats stats = cache.get(sessionId, ignored -> new MutableSessionStats());
         stats.logs.add(record);
 
-        boolean countsAsWrong = !record.isSuccess() && record.exceptionType() != ExceptionType.NO_RESPONSE;
+        boolean countsAsWrong = !record.isSuccess() && record.exceptionType() == null;
         if (countsAsWrong) {
             stats.totalWrongCount.incrementAndGet();
             if (!record.isBlocked()) {
