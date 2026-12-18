@@ -67,6 +67,15 @@ public class VideoLetterService {
     }
 
     public VideoLetterEvaluateResponse evaluate(VideoLetterEvaluateRequest request, byte[] uploadedAudioBytes) {
+        return evaluate(request, uploadedAudioBytes, null, null);
+    }
+
+    public VideoLetterEvaluateResponse evaluate(
+            VideoLetterEvaluateRequest request,
+            byte[] uploadedAudioBytes,
+            String uploadedFilename,
+            String uploadedMimeType
+    ) {
         long startNanos = System.nanoTime();
         VideoLetterEvaluateRequest req = request != null
                 ? request
@@ -114,7 +123,13 @@ public class VideoLetterService {
         }
 
         // 2) 음성 텍스트 확보 (직접 텍스트 우선, 없으면 whisper-1 인메모리 STT)
-        String speechText = resolveSpeechText(req, uploadedAudioBytes);
+        WhisperSttClient.SttResult sttResult = resolveSpeechText(
+                req, uploadedAudioBytes, uploadedFilename, uploadedMimeType
+        );
+        if (sttResult.failed()) {
+            throw new WhisperSttException("음성 인식(STT) 호출 실패: " + sttResult.errorReason());
+        }
+        String speechText = sttResult.text();
         if (speechText.isBlank()) {
             Boolean emptySpeechExprOk = (req.detectedEmotion() != null || req.isExpressionOk() != null)
                     ? resolveExpressionOk(req)
@@ -219,7 +234,7 @@ public class VideoLetterService {
 
         // 5) 표정 x 음성 4가지 결과별 0ms 캐시 음성 코칭 조립
         List<FeedbackAudioClip> feedbackAudios = buildFeedbackAudios(
-                isSuccess, expressionOk, speechOk, cue, scenario, req.includeTtsAudio(), revealModelAnswer
+                req.sessionId(), isSuccess, expressionOk, speechOk, cue, scenario, req.includeTtsAudio(), revealModelAnswer
         );
         String primaryAudioBase64 = feedbackAudios.stream()
                 .map(FeedbackAudioClip::audioBase64)
@@ -276,6 +291,7 @@ public class VideoLetterService {
     }
 
     private List<FeedbackAudioClip> buildFeedbackAudios(
+            Long sessionId,
             boolean isSuccess,
             boolean expressionOk,
             boolean speechOk,
@@ -298,22 +314,23 @@ public class VideoLetterService {
         } else if (expressionOk) {
             // ③ 표정 O + 음성 X: 1차 비스포일러 재도전 힌트 / 2차+ 모범 발화 힌트
             clips.add(coachingAudioCache.getExpressionOkPrefix(synthesize));
-            clips.add(resolveSpeechFeedbackClip(scenario, synthesize, revealModelAnswer));
+            clips.add(resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer));
         } else {
             // ④ 표정 X + 음성 X: [부위별 표정 보정] + [1차 비스포일러 또는 2차+ 모범 발화 힌트]
             clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize));
-            clips.add(resolveSpeechFeedbackClip(scenario, synthesize, revealModelAnswer));
+            clips.add(resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer));
         }
         return List.copyOf(clips);
     }
 
     private FeedbackAudioClip resolveSpeechFeedbackClip(
+            Long sessionId,
             CoachingAudioCache.ScenarioAudioBundle scenario,
             boolean synthesize,
             boolean revealModelAnswer
     ) {
         if (revealModelAnswer) {
-            return ensureClipAudio(scenario.speechHintClip(), synthesize);
+            return coachingAudioCache.getOrSynthesizeSpeechHint(sessionId, scenario, synthesize);
         }
         return coachingAudioCache.getSpeechRetryNudgeClip(scenario.targetEmotion(), synthesize);
     }
@@ -376,9 +393,14 @@ public class VideoLetterService {
                 .orElseThrow(() -> new IllegalStateException("영상편지 판정 JSON 검증 실패"));
     }
 
-    private String resolveSpeechText(VideoLetterEvaluateRequest req, byte[] uploadedAudioBytes) {
+    private WhisperSttClient.SttResult resolveSpeechText(
+            VideoLetterEvaluateRequest req,
+            byte[] uploadedAudioBytes,
+            String uploadedFilename,
+            String uploadedMimeType
+    ) {
         if (req.speechText() != null && !req.speechText().isBlank()) {
-            return req.speechText().trim();
+            return WhisperSttClient.SttResult.ok(req.speechText().trim());
         }
         byte[] bytes = uploadedAudioBytes;
         if ((bytes == null || bytes.length == 0) && req.audioBase64() != null && !req.audioBase64().isBlank()) {
@@ -389,11 +411,17 @@ public class VideoLetterService {
             }
         }
         if (bytes == null || bytes.length == 0) {
-            return "";
+            return WhisperSttClient.SttResult.empty();
         }
+        String resolvedFilename = (req.audioFilename() != null && !req.audioFilename().isBlank())
+                ? req.audioFilename()
+                : uploadedFilename;
+        String resolvedMimeType = (req.audioMimeType() != null && !req.audioMimeType().isBlank())
+                ? req.audioMimeType()
+                : uploadedMimeType;
         String hint = (req.topicTitle() != null ? req.topicTitle() : "")
                 + (req.targetSkill() != null ? ", " + req.targetSkill() : "");
-        return whisperSttClient.transcribe(bytes, req.audioFilename(), req.audioMimeType(), hint);
+        return whisperSttClient.transcribeWithResult(bytes, resolvedFilename, resolvedMimeType, hint);
     }
 
     static Optional<Boolean> evaluateRuleBasedSpeech(

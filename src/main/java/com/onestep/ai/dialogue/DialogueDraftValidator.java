@@ -12,6 +12,8 @@ import com.onestep.ai.fallback.SessionDialogueDraft;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.random.RandomGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -175,11 +177,11 @@ public class DialogueDraftValidator {
                 noEmoji = "💬";
             }
 
-            List<DialogueChoice> choices = List.of(
+            List<DialogueChoice> choices = shuffleStandardChoices(List.of(
                     new DialogueChoice(1, okText, okEmoji, true, false, ChoiceType.COOPERATIVE, null, okReaction),
                     new DialogueChoice(2, noText, noEmoji, false, false, ChoiceType.DISTRACTOR, null, noReaction),
                     new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null, hint)
-            );
+            ));
             turns.add(new DialogueTurn(turnNo, role, line, hint, choices));
         }
 
@@ -258,7 +260,7 @@ public class DialogueDraftValidator {
                     correctCount, hasUnknown);
             return null;
         }
-        return List.copyOf(choices);
+        return shuffleStandardChoices(choices);
     }
 
     private List<DialogueChoice> parseClosingChoices(JsonNode choicesNode) {
@@ -364,5 +366,80 @@ public class DialogueDraftValidator {
         } catch (IllegalArgumentException ignored) {
             return defaultValue;
         }
+    }
+
+    /**
+     * 1~3턴 선택지 중 정답·오답 순서를 셔플하고 '잘 모르겠어'는 항상 마지막(3번)에 고정한 뒤 index를 1..N으로 재부여한다.
+     */
+    public static List<DialogueChoice> shuffleStandardChoices(List<DialogueChoice> choices) {
+        return shuffleStandardChoices(choices, ThreadLocalRandom.current());
+    }
+
+    public static List<DialogueChoice> shuffleStandardChoices(List<DialogueChoice> choices, RandomGenerator rng) {
+        if (choices == null || choices.size() <= 1) {
+            return choices;
+        }
+        List<DialogueChoice> regular = new ArrayList<>(choices.size());
+        List<DialogueChoice> unknown = new ArrayList<>(1);
+        for (DialogueChoice c : choices) {
+            if (c.isUnknown()) {
+                unknown.add(c);
+            } else {
+                regular.add(c);
+            }
+        }
+        for (int i = regular.size() - 1; i > 0; i--) {
+            int j = rng.nextInt(i + 1);
+            DialogueChoice tmp = regular.get(i);
+            regular.set(i, regular.get(j));
+            regular.set(j, tmp);
+        }
+        List<DialogueChoice> reindexed = new ArrayList<>(regular.size() + unknown.size());
+        int idx = 1;
+        for (DialogueChoice c : regular) {
+            reindexed.add(withIndex(c, idx++));
+        }
+        for (DialogueChoice c : unknown) {
+            reindexed.add(withIndex(c, idx++));
+        }
+        return List.copyOf(reindexed);
+    }
+
+    public static SessionDialogueDraft shuffleDraftStandardChoices(SessionDialogueDraft draft) {
+        return shuffleDraftStandardChoices(draft, ThreadLocalRandom.current());
+    }
+
+    public static SessionDialogueDraft shuffleDraftStandardChoices(SessionDialogueDraft draft, RandomGenerator rng) {
+        if (draft == null || draft.turns() == null || draft.turns().isEmpty()) {
+            return draft;
+        }
+        List<DialogueTurn> shuffledTurns = new ArrayList<>(draft.turns().size());
+        for (DialogueTurn turn : draft.turns()) {
+            if (turn.turnRole() == TurnRole.CLOSING) {
+                shuffledTurns.add(turn);
+            } else {
+                shuffledTurns.add(new DialogueTurn(
+                        turn.turnNo(),
+                        turn.turnRole(),
+                        turn.npcLine(),
+                        turn.hint(),
+                        shuffleStandardChoices(turn.choices(), rng)
+                ));
+            }
+        }
+        return new SessionDialogueDraft(draft.placeCode(), draft.topicEmotion(), List.copyOf(shuffledTurns), draft.fallback());
+    }
+
+    private static DialogueChoice withIndex(DialogueChoice c, int index) {
+        return new DialogueChoice(
+                index,
+                c.text(),
+                c.emoji(),
+                c.isCorrect(),
+                c.isUnknown(),
+                c.choiceType(),
+                c.closingChoice(),
+                c.npcReaction()
+        );
     }
 }

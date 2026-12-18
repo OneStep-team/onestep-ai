@@ -42,7 +42,7 @@ class AiHealthControllerTest {
         assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).evalModel())
                 .isEqualTo("gpt-4.1");
         assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).reportModel())
-                .isEqualTo("gpt-6-astra");
+                .isEqualTo("gpt-4.1");
         assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).reportTimeoutSeconds())
                 .isEqualTo(60);
         if (properties.isApiKeyConfigured()) {

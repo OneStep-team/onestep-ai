@@ -97,14 +97,22 @@ class FallbackContentLoaderTest {
         SessionDialogueDraft l1Playground = loader.load(PlaceCode.PLAYGROUND, null, 1);
         assertValidDefaultDraft(l1Playground, PlaceCode.PLAYGROUND);
         for (int i = 0; i < 3; i++) {
-            assertThat(l1Playground.turns().get(i).choices().get(0).text().split("\\s+").length)
+            DialogueChoice correct = l1Playground.turns().get(i).choices().stream()
+                    .filter(c -> Boolean.TRUE.equals(c.isCorrect()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(correct.text().split("\\s+").length)
                     .isLessThanOrEqualTo(DialogueDraftValidator.maxChoiceWordsForLevel(1));
         }
 
         SessionDialogueDraft l3Bakery = loader.load(PlaceCode.BAKERY, null, 3);
         assertValidDefaultDraft(l3Bakery, PlaceCode.BAKERY);
         assertThat(l3Bakery.turns().get(1).npcLine()).contains("생일");
-        assertThat(l3Bakery.turns().get(1).choices().get(0).text().split("\\s+").length)
+        DialogueChoice l3Correct = l3Bakery.turns().get(1).choices().stream()
+                .filter(c -> Boolean.TRUE.equals(c.isCorrect()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(l3Correct.text().split("\\s+").length)
                 .isBetween(4, 7);
     }
 

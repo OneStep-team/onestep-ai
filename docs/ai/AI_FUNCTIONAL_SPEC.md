@@ -16,7 +16,7 @@ flowchart LR
   FE["FE (Vue 3) + mediapipe-client<br/>카메라·음성 Edge 분석 (원본영상 미전송 NF1305)"]
   BE["BE Spring Boot (:8080)<br/>MySQL(ERD v5 12테이블 + child_learning_profiles) 전담"]
   AI["AI Spring Boot (:8081)<br/>com.onestep.ai (DB 없음, HTTP+Caffeine 캐시)"]
-  GMS["SSAFY GMS OpenAI API<br/>gpt-4.1 · gpt-6-luna · gpt-6-astra · whisper-1 · gpt-4o-mini-tts"]
+  GMS["SSAFY GMS OpenAI API<br/>gpt-4.1 · gpt-6-luna · whisper-1 · gpt-4o-mini-tts"]
 
   FE -- "표정·눈맞춤 수치 + 녹음 오디오(WebM)" --> BE
   BE -- "JSON / Multipart HTTP (/api/ai/...)" --> AI
@@ -58,16 +58,16 @@ oneSetp/
 
 ## 2. AI 기술 스택 · 모델 선정 · 아키텍처 설계 근거 (What & Why)
 
-### 2.1 확정 모델 라우팅표 (SSAFY GMS · 90,000 Credit 기준)
+### 2.1 확정 모델 라우팅표 (SSAFY GMS · 팀 30,000 Credit 예산 기준)
 
 | 기능 영역 | 환경변수 | 확정 모델 (비용) | 설정 | 선택 근거 (실측 데이터 기반) |
 | :--- | :--- | :--- | :--- | :--- |
 | **짧은 대화 4턴 Draft 생성** (`F1310`, `F1324`) | `AI_CHAT_MODEL` | **`gpt-4.1`** (`16cr`) | `jsonMode=true`, `10s` | 실측 벤치마크에서 추론형 `gpt-6.1-sol`은 모두 10초 초과(`10~20s` 타임아웃)했으나, `gpt-4.1` + 출력 다이어트 + System/User 분리 적용 시 **`2,355ms`~`3,401ms`**(`NF1303` 5초 이내)로 안정 통과 |
 | **오답 리파인 · 주제 요약 · 안전 Tier-2** | `AI_FAST_MODEL` | **`gpt-6-luna`** (`1cr`) | `10s` | 고빈도 경량 작업에 1cr 초저비용 라우팅 (주제 요약 `3,779ms`, 오답 리파인 비동기 실행으로 동기 응답 **`1ms`**) |
 | **영상편지 공감 발화 판정** (`F1326`) | `AI_EVAL_MODEL` | **`gpt-4.1`** (`16cr`) | `jsonMode=true`, `10s` | 초압축 2필드 JSON 기준 평균 **`1.74s`**(`gpt-4o-mini` 2.29s, `gpt-6-luna` 2.59s보다 빠르고 정확). 단, 75% 수준의 명확한 공감 표현은 `Tier-1` `0ms` 규칙으로 우선 처리해 크레딧 절약 |
-| **AI 성장 리포트 생성** (`F1314`) | `AI_REPORT_MODEL` | **`gpt-6-astra`** (`100cr`) | `jsonMode=true`, `60s` | 3모델 실측 비교 결과 `gpt-4.1`(17.6s)·`gpt-6.1-sol`(39.4s) 대비 **한국 아동발달센터 임상 소견·잠복기 반영 대기시간 제언·비강요 원칙 가정 미션 완성도 최상** (`41,300ms`, `3,357자`+`954자`) |
+| **AI 성장 리포트 생성** (`F1314`) | `AI_REPORT_MODEL` | **`gpt-4.1`** (`16cr`) | `jsonMode=true`, `60s` | 3모델 실측 비교(`gpt-4.1` 17.6s vs `gpt-6-astra` 41.3s/100cr) 후 팀 30,000 Credit 예산 효율·속도 2.3배 단축을 위해 `gpt-4.1`(`16cr`)으로 최종 확정 |
 | **영상편지 음성 인식(STT)** (`F1325`) | `AI_STT_MODEL` | **`whisper-1`** (`5cr`) | `RestClient`, `10s` | 아동의 짧고 불명확한 한국어 발화 정확도 및 `prompt` 힌트 지원. 디스크 임시 파일 없이 메모리 바이트로 전송 후 즉시 폐기(`NF1305`) |
-| **영상편지 친절 음성 코칭(TTS)** | `AI_TTS_MODEL` | **`gpt-4o-mini-tts`** (`20cr`) | 사전 캐싱 (`CoachingAudioCache`) | 실측 합성 1회 **`2,445ms`(`96KB` MP3)** → `SCR-SES-002` 대기 및 전역 1회 합성에 캐싱해 실패 즉시 **`0ms`** 재생 |
+| **영상편지 친절 음성 코칭(TTS)** | `AI_TTS_MODEL` | **`gpt-4o-mini-tts`** (`20cr`) | 인사/축하 캐시 + 힌트 지연 합성 (`CoachingAudioCache`) | 실측 합성 1회 **`2,445ms`(`96KB` MP3)** → `SCR-SES-002` 대기 시 인사/축하만 준비하고 **말하기 힌트는 2차 실패 시에만 지연 합성**하여 크레딧 절감 |
 
 ### 2.2 핵심 AI 아키텍처 5대 설계 전략
 1. **방안 D — Draft-First + 오답 이벤트 선제 백그라운드 리파인 (`F1310`)**:
@@ -82,7 +82,7 @@ oneSetp/
    - `SCR-SES-003`에서는 말하기 버튼 없이 **핸즈프리 VAD**(`isNpcSpeaking` 중 에코 차단 일시정지 + `comm_level`별 침묵 `4.5s/3.5s/3.0s` 종료)와 **발화 전 2.0초 버퍼 피크-윈도우**(`>=400ms` 또는 `>=30% & peak >= 0.55`)로 입을 움직이며 말할 때도 자연스러운 표정을 인정.
 5. **한국 아동발달센터 SOAP 기반 성장 리포트 (`GrowthReportService`, `F1314`)**:
    - Java `ClinicalMetricsAnalyzer`가 AI 서버 내부에서 1차 정답률(`'잘 모르겠어'` 분리), `NO_FACE`/`NO_RESPONSE`(`null` 유지), 촉구 수준 5단계, 수용-표현 격차, 반응 잠복기·눈맞춤 추이를 `0ms` 사전 산출해 LLM 수치 왜곡(환각)을 차단.
-   - `gpt-6-astra`가 강점 우선(Strengths-First)·비낙인 원칙으로 **개요·강점 / 수용·사회인지 / 표현·비언어 / 상담사 임상 소견 / 안전 관찰 / 차기 방향 / RAG 기반 비중복 가정 미션 2종**을 생성해 `guardian_reports.summary` · `home_mission` · `detail(JSON)`에 저장 가능하게 반환 *(외부 `metrics` 필드는 미반환, 차트는 BE 7~9번 SQL 집계)*.
+   - `gpt-4.1`이 강점 우선(Strengths-First)·비낙인 원칙으로 **개요·강점 / 수용·사회인지 / 표현·비언어 / 상담사 임상 소견 / 안전 관찰 / 차기 방향 / RAG 기반 비중복 가정 미션 2종**을 생성해 `guardian_reports.summary` · `home_mission` · `detail(JSON)`에 저장 가능하게 반환 *(외부 `metrics` 필드는 미반환, 차트는 BE 7~9번 SQL 집계)*.
 
 ---
 
@@ -160,7 +160,7 @@ oneSetp/
 ## 7. 환경변수 · 실행 · 최종 검수 결과
 
 ### 7.1 환경변수 (`.env.example` / `application.yml` 1:1 일치, 키 원문 Git 미커밋)
-`AI_SERVER_PORT`(`8081`), `GMS_API_KEY`, `GMS_OPENAI_BASE_URL`(`https://gms.ssafy.io/gmsapi/api.openai.com/v1`), `AI_CHAT_MODEL`(`gpt-4.1`), `AI_FAST_MODEL`(`gpt-6-luna`), `AI_EVAL_MODEL`(`gpt-4.1`), `AI_REPORT_MODEL`(`gpt-6-astra`), `AI_STT_MODEL`(`whisper-1`), `AI_TTS_MODEL`(`gpt-4o-mini-tts`), `AI_TIMEOUT_SECONDS`(`10`), `AI_REPORT_TIMEOUT_SECONDS`(`60`), `AI_MOCK_ENABLED`(`false`), `AI_LOG_REQUESTS`(`false`).
+`AI_SERVER_PORT`(`8081`), `GMS_API_KEY`, `GMS_OPENAI_BASE_URL`(`https://gms.ssafy.io/gmsapi/api.openai.com/v1`), `AI_CHAT_MODEL`(`gpt-4.1`), `AI_FAST_MODEL`(`gpt-6-luna`), `AI_EVAL_MODEL`(`gpt-4.1`), `AI_REPORT_MODEL`(`gpt-4.1`), `AI_STT_MODEL`(`whisper-1`), `AI_TTS_MODEL`(`gpt-4o-mini-tts`), `AI_TIMEOUT_SECONDS`(`10`), `AI_REPORT_TIMEOUT_SECONDS`(`60`), `AI_MOCK_ENABLED`(`false`), `AI_LOG_REQUESTS`(`false`).
 
 ### 7.2 테스트 실행 및 최종 통과 결과 (2026-12-16 기준)
 ```bash

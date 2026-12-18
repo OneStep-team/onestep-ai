@@ -1,5 +1,6 @@
 package com.onestep.ai.common.web;
 
+import com.onestep.ai.videoletter.WhisperSttException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -41,6 +42,13 @@ public class GlobalApiExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleMaxUpload(MaxUploadSizeExceededException ex) {
         return ResponseEntity.status(413)
                 .body(new ApiErrorResponse(413, "PAYLOAD_TOO_LARGE", "업로드 가능한 오디오 크기(10MB)를 초과했습니다."));
+    }
+
+    @ExceptionHandler(WhisperSttException.class)
+    public ResponseEntity<ApiErrorResponse> handleWhisperStt(WhisperSttException ex) {
+        log.warn("[AI Server] STT 외부 호출 실패(503): {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new ApiErrorResponse(503, "SERVICE_UNAVAILABLE", "음성 인식 서버 호출에 실패했습니다. 잠시 후 다시 시도해 주세요."));
     }
 
     @ExceptionHandler(Exception.class)

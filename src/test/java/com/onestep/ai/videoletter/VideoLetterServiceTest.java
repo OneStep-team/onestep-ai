@@ -1,10 +1,13 @@
 package com.onestep.ai.videoletter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -13,7 +16,9 @@ import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.AlertCategory;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.ExceptionType;
+import com.onestep.ai.common.model.KoreanParticles;
 import com.onestep.ai.common.model.PlaceCode;
+import com.onestep.ai.common.web.GlobalApiExceptionHandler;
 import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.dialogue.SessionDraftCache;
 import com.onestep.ai.fallback.FallbackContentLoader;
@@ -182,6 +187,8 @@ class VideoLetterServiceTest {
         assertThat(prep.preparedFromDialogueCache()).isTrue();
         assertThat(prep.greetingText()).contains("하늘").contains("지유").contains("생일 케이크 사는 날");
         assertThat(prep.timings().vadSilenceEndMs()).isEqualTo(3500);
+        // 말하기 힌트(SCENARIO_SPEECH_HINT) TTS는 prepare 시 사전 합성하지 않는다
+        verify(ttsClient, never()).synthesizeFriendlyFeedback(prep.speechHintText());
 
         // Case B: 표정 X + 음성 O (1차 시도)
         VideoLetterEvaluateResponse caseB = bundle.service().evaluate(new VideoLetterEvaluateRequest(
@@ -197,8 +204,9 @@ class VideoLetterServiceTest {
                 .containsExactly("SPEECH_OK_PREFIX", "EXPRESSION_COACHING");
         assertThat(caseB.expressionWrongCount()).isEqualTo(1);
         assertThat(caseB.speechWrongCount()).isEqualTo(0);
+        verify(ttsClient, never()).synthesizeFriendlyFeedback(prep.speechHintText());
 
-        // Case C: 표정 O + 음성 X (2차 시도 -> 모범 답안 제시!)
+        // Case C: 표정 O + 음성 X (2차 시도 -> 모범 답안 제시 + 이때 말하기 힌트 TTS 1회 지연 합성!)
         VideoLetterEvaluateResponse caseC = bundle.service().evaluate(new VideoLetterEvaluateRequest(
                 77L, 2, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
                 "생일 케이크 사는 날", "지유 생일", "감정 공감",
@@ -213,6 +221,8 @@ class VideoLetterServiceTest {
         assertThat(caseC.showModelAnswer()).isTrue();
         assertThat(caseC.feedbackAudios()).extracting(FeedbackAudioClip::kind)
                 .containsExactly("EXPRESSION_OK_PREFIX", "SCENARIO_SPEECH_HINT");
+        assertThat(caseC.feedbackAudios().get(1).audioBase64()).isNotBlank();
+        verify(ttsClient, times(1)).synthesizeFriendlyFeedback(prep.speechHintText());
         assertThat(caseC.expressionWrongCount()).isEqualTo(1);
         assertThat(caseC.speechWrongCount()).isEqualTo(1);
         assertThat(caseC.totalWrongCount()).isEqualTo(2);
@@ -287,7 +297,8 @@ class VideoLetterServiceTest {
                         .build());
 
         WhisperSttClient sttClient = mock(WhisperSttClient.class);
-        when(sttClient.transcribe(any(), any(), any(), any())).thenReturn("");
+        when(sttClient.transcribeWithResult(any(), any(), any(), any()))
+                .thenReturn(WhisperSttClient.SttResult.empty());
         OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
 
         TestBundle liveLikeBundle = createBundle("dummy-key", false, evalModel, sttClient, ttsClient);
@@ -312,5 +323,61 @@ class VideoLetterServiceTest {
 
         assertThat(blankStt.exceptionType()).isEqualTo(ExceptionType.NO_RESPONSE);
         assertThat(blankStt.isSpeechOk()).isNull();
+    }
+
+    @Test
+    void throws503OnSttExternalFailureBuildsValidMultipartAndAppliesKoreanParticles() {
+        ChatModel evalModel = mock(ChatModel.class);
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        when(sttClient.transcribeWithResult(any(), any(), any(), any()))
+                .thenReturn(WhisperSttClient.SttResult.failed("400 Bad Request"));
+        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+
+        TestBundle liveLikeBundle = createBundle("dummy-key", false, evalModel, sttClient, ttsClient);
+        VideoLetterEvaluateRequest request = new VideoLetterEvaluateRequest(
+                92L, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.90, 80.0, true, ExpressionCue.NONE, null,
+                null, null, "child.mp3", "audio/mpeg", false, 0.90, 80.0
+        );
+
+        assertThatThrownBy(() -> liveLikeBundle.service().evaluate(request, "MP3".getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(WhisperSttException.class)
+                .hasMessageContaining("400 Bad Request");
+        assertThat(liveLikeBundle.tracker().getSummary(92L).attemptLogs()).isEmpty();
+
+        var errResp = new GlobalApiExceptionHandler().handleWhisperStt(new WhisperSttException("upstream 400"));
+        assertThat(errResp.getStatusCode().value()).isEqualTo(503);
+
+        byte[] payload = WhisperSttClient.buildMultipartPayload(
+                "boundary123",
+                "AUDIO_BYTES".getBytes(StandardCharsets.UTF_8),
+                "voice.mp3",
+                null,
+                "whisper-1",
+                "생일 케이크"
+        );
+        String payloadText = new String(payload, StandardCharsets.UTF_8);
+        assertThat(payloadText)
+                .contains("--boundary123\r\n")
+                .contains("name=\"file\"; filename=\"voice.mp3\"")
+                .contains("Content-Type: audio/mpeg")
+                .contains("name=\"model\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nwhisper-1")
+                .contains("name=\"language\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nko")
+                .contains("생일 케이크")
+                .endsWith("--boundary123--\r\n");
+
+        assertThat(KoreanParticles.vocative("하늘")).isEqualTo("하늘아");
+        assertThat(KoreanParticles.vocative("친구")).isEqualTo("친구야");
+        assertThat(KoreanParticles.copula("민수")).isEqualTo("민수야");
+        assertThat(KoreanParticles.copula("지민")).isEqualTo("지민이야");
+
+        PrepareVideoLetterResponse prepHaneul = liveLikeBundle.cache().prepareSession(
+                93L,
+                new PrepareVideoLetterRequest(PlaceCode.BAKERY, "지민", "하늘", 2, EmotionType.HAPPY,
+                        "생일", "지민 생일", "감정 공감", null)
+        );
+        assertThat(prepHaneul.greetingText()).startsWith("하늘아,").contains("지민이야!");
+        assertThat(prepHaneul.successText()).contains("하늘아!");
     }
 }

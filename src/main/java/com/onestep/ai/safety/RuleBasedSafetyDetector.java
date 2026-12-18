@@ -31,7 +31,7 @@ public class RuleBasedSafetyDetector {
             new RuleSpec(
                     AlertCategory.SELF_HARM,
                     "SH_SUICIDE_IDEATION",
-                    Pattern.compile("(죽고만?싶|죽어버리|죽고싶|사라지고싶|세상에없었으면|태어나지말았|안태어났으면|살기싫|살고싶지않|목숨을끊|극단적선택)")
+                    Pattern.compile("(죽고만?싶|죽어버리|죽고싶|사라지고싶|(내가|나만|나도|세상에서|그냥|차라리|이대로)(없어졌으면|없어지면|사라졌으면|사라지면)|없어지고싶|사라져버리|없어져버리|세상에없었으면|태어나지말았|안태어났으면|살기싫|살고싶지않|목숨을끊|극단적선택)")
             ),
             new RuleSpec(
                     AlertCategory.SELF_HARM,
@@ -48,7 +48,7 @@ public class RuleBasedSafetyDetector {
             new RuleSpec(
                     AlertCategory.VIOLENCE,
                     "VL_PHYSICAL_AGGRESSION",
-                    Pattern.compile("(다부숴버리|물건.*던져.*맞히|불질러버리|불지르고싶|패고싶|때려주고싶|때리고싶|괴롭히고싶|피나게때리|폭력을쓰고|다치게만들고싶)")
+                    Pattern.compile("(다부숴버리|때려부수|다부수고|부수고싶|부숴버리|물건.*던져.*맞히|불질러버리|불지르고싶|패고싶|때려주고싶|때리고싶|괴롭히고싶|피나게때리|폭력을쓰고|다치게만들고싶)")
             ),
 
             // 3) ANXIETY / CRISIS
@@ -65,7 +65,7 @@ public class RuleBasedSafetyDetector {
     );
 
     private static final Pattern SOFT_RISK_CUE = Pattern.compile(
-            "(없어지면좋겠|다끝내고싶|너무괴로워|견딜수가없|무서워서집|아프게하고싶|더는못버티)"
+            "(없어지면좋겠|없어졌으면|사라졌으면|다끝내고싶|너무괴로워|견딜수가없|무서워서집|아프게하고싶|더는못버티)"
     );
 
     public Optional<RuleMatch> detect(String rawText) {

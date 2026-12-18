@@ -5,8 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
+import com.onestep.ai.fallback.DialogueChoice;
 import com.onestep.ai.fallback.SessionDialogueDraft;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -124,12 +129,42 @@ class DialogueDraftValidatorTest {
         assertThat(inflated.get().turns().get(0).choices()).hasSize(3);
         assertThat(inflated.get().turns().get(0).choices().get(2).text()).isEqualTo("잘 모르겠어");
         assertThat(inflated.get().turns().get(0).choices().get(2).isUnknown()).isTrue();
+        assertThat(inflated.get().turns().get(0).choices().get(2).index()).isEqualTo(3);
+        assertThat(inflated.get().turns().get(0).choices().stream().filter(c -> Boolean.TRUE.equals(c.isCorrect())).count())
+                .isEqualTo(1);
         assertThat(inflated.get().turns().get(3).choices()).hasSize(2);
         assertThat(inflated.get().turns().get(3).choices()).allSatisfy(c -> assertThat(c.isCorrect()).isNull());
 
         String forbiddenCompact = compactJson.replace("지금은 웃고 있는 게 아니야~", "틀렸어! 다시 해봐.");
         assertThat(validator.parseAndValidate(forbiddenCompact, PlaceCode.PLAYGROUND, EmotionType.ANGRY, 2))
                 .isEmpty();
+    }
+
+    @Test
+    void shufflesRegularChoicesBetweenIndex1And2WhileKeepingUnknownAtIndex3() {
+        List<DialogueChoice> base = List.of(
+                new DialogueChoice(1, "기뻐 보여", "😄", true, false, null, null, "맞아!"),
+                new DialogueChoice(2, "슬퍼 보여", "😢", false, false, null, null, "아니야~"),
+                new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, null, null, "천천히 봐")
+        );
+
+        Set<Integer> correctIndices = new HashSet<>();
+        Random seeded = new Random(123L);
+        for (int i = 0; i < 30; i++) {
+            List<DialogueChoice> shuffled = DialogueDraftValidator.shuffleStandardChoices(base, seeded);
+            assertThat(shuffled).hasSize(3);
+            assertThat(shuffled.get(0).index()).isEqualTo(1);
+            assertThat(shuffled.get(1).index()).isEqualTo(2);
+            assertThat(shuffled.get(2).index()).isEqualTo(3);
+            assertThat(shuffled.get(2).isUnknown()).isTrue();
+            int correctIdx = shuffled.stream()
+                    .filter(c -> Boolean.TRUE.equals(c.isCorrect()))
+                    .map(DialogueChoice::index)
+                    .findFirst()
+                    .orElseThrow();
+            correctIndices.add(correctIdx);
+        }
+        assertThat(correctIndices).containsExactlyInAnyOrder(1, 2);
     }
 
     @Test

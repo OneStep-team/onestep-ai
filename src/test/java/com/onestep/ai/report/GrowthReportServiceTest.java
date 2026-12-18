@@ -41,7 +41,7 @@ class GrowthReportServiceTest {
 
     private GrowthReportService createService(boolean mockEnabled, String apiKey, ChatModel reportModel) {
         GmsAiProperties props = new GmsAiProperties(
-                apiKey, null, null, null, null, "gpt-6-astra", null, null, 10, 5, mockEnabled, false
+                apiKey, null, null, null, null, "gpt-4.1", null, null, 10, 5, mockEnabled, false
         );
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
         JsonMapper mapper = JsonMapper.builder().build();

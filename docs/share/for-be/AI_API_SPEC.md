@@ -62,7 +62,7 @@
 {
   "status": "UP",
   "baseUrl": "https://gms.ssafy.io/gmsapi/api.openai.com/v1",
-  "models": { "chat": "gpt-4.1", "fast": "gpt-6-luna", "eval": "gpt-4.1", "report": "gpt-6-astra", "stt": "whisper-1", "tts": "gpt-4o-mini-tts" },
+  "models": { "chat": "gpt-4.1", "fast": "gpt-6-luna", "eval": "gpt-4.1", "report": "gpt-4.1", "stt": "whisper-1", "tts": "gpt-4o-mini-tts" },
   "timeoutSeconds": 10,
   "reportTimeoutSeconds": 60,
   "mockEnabled": false,

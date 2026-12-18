@@ -73,8 +73,9 @@ public class GrowthReportService {
         ClinicalMetricsSummary metrics = bundle.metrics();
 
         String targetSkill = resolveTargetSkill(req);
-        EmotionType ragEmotion = req.childProfile().weakestEmotion() != null
-                ? req.childProfile().weakestEmotion()
+        EmotionType weakestEmotion = req.childProfile().resolveWeakestEmotion();
+        EmotionType ragEmotion = weakestEmotion != null
+                ? weakestEmotion
                 : req.targetEmotion();
         List<RagDocumentInput> ragDocs = ragSelector.selectTopDocuments(
                 req.ragDocuments(),
@@ -196,8 +197,9 @@ public class GrowthReportService {
 
         List<HomeMissionItem> missions = buildNonDuplicateMissions(req, m, emotionKo, targetSkill, ragDocs);
 
-        EmotionType nextEmotion = req.childProfile().weakestEmotion() != null
-                ? req.childProfile().weakestEmotion()
+        EmotionType resolvedWeakest = req.childProfile().resolveWeakestEmotion();
+        EmotionType nextEmotion = resolvedWeakest != null
+                ? resolvedWeakest
                 : nextRotationEmotion(req.targetEmotion());
         String nextSkill = req.childProfile().weakestTargetSkill() != null
                 ? req.childProfile().weakestTargetSkill()

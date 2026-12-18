@@ -89,15 +89,24 @@ class DialogueSessionServiceTest {
         assertThat(unknownFirst.refineTriggered()).isTrue();
 
         // 2) 일반 오답 1차: 선택지 npcReaction + highlight=false
+        var wrongChoice = draftResp.firstTurn().choices().stream()
+                .filter(c -> !c.isUnknown() && !Boolean.TRUE.equals(c.isCorrect()))
+                .findFirst()
+                .orElseThrow();
+        var correctChoice = draftResp.firstTurn().choices().stream()
+                .filter(c -> Boolean.TRUE.equals(c.isCorrect()))
+                .findFirst()
+                .orElseThrow();
+
         RefineTurnResponse wrongFirst = service.refineOnWrongOrUnknown(
-                101L, new RefineTurnRequest(1, 2, draftResp.firstTurn().choices().get(1).text(), false, 1, null)
+                101L, new RefineTurnRequest(1, wrongChoice.index(), wrongChoice.text(), false, 1, null)
         );
-        assertThat(wrongFirst.npcReaction()).isEqualTo(draftResp.firstTurn().choices().get(1).npcReaction());
+        assertThat(wrongFirst.npcReaction()).isEqualTo(wrongChoice.npcReaction());
         assertThat(wrongFirst.highlightCorrectChoice()).isFalse();
 
         // 3) 2차 이상 실패: hint + highlight=true
         RefineTurnResponse wrongSecond = service.refineOnWrongOrUnknown(
-                101L, new RefineTurnRequest(1, 2, draftResp.firstTurn().choices().get(1).text(), false, 2, null)
+                101L, new RefineTurnRequest(1, wrongChoice.index(), wrongChoice.text(), false, 2, null)
         );
         assertThat(wrongSecond.npcReaction()).isEqualTo(draftResp.firstTurn().hint());
         assertThat(wrongSecond.highlightCorrectChoice()).isTrue();
@@ -110,7 +119,7 @@ class DialogueSessionServiceTest {
             Thread.sleep(25);
         }
 
-        NextTurnResponse nextResp = service.nextTurn(101L, new NextTurnRequest(1, 1, null));
+        NextTurnResponse nextResp = service.nextTurn(101L, new NextTurnRequest(1, correctChoice.index(), null));
         assertThat(nextResp.refinedApplied()).isTrue();
         assertThat(nextResp.recommendedTransitionDelayMs()).isEqualTo(4500);
         assertThat(nextResp.nextTurn().turnNo()).isEqualTo(2);

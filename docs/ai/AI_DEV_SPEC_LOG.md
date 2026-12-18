@@ -563,6 +563,8 @@ CREATE TABLE child_learning_profiles (
   - **영상편지(`VideoLetterService`, `VideoLetterSessionTracker`, `CoachingAudioCache`)**: 2차 시도 `NO_FACE` 시 `showModelAnswer=false` 고정 및 `NO_FACE` 오답 미산입, `getGlobalCoachingPack()` 8종 병렬 합성, `prepareSession` 캐시 `computeIfPresent` 원자적 교체.
   - **HTTP 타임아웃·취소·가드레일(`GmsAiConfig`, `AiResilientExecutor`, `WhisperSttClient`, `OpenAiTtsClient`, `TopicPromptSummarizerService`, `AiHealthController`)**: `gmsOpenAiRestClient` connect(`5s`)/read(`timeoutSeconds`) 타임아웃 및 `future.cancel(true)` 추가, 주제 요약 `@SystemMessage/@UserMessage` 분리로 안전 검사 1회 단일화, 미사용 `PromptTestRequest.prompt` 정리.
 - **BE 연동 방어 개선 2건 (`ReportPromptBuilder`, `GrowthReportService`, `ClinicalMetricsAnalyzer`, `EmotionType`, `VideoLetterEvaluateRequest`, `ReportGenerateRequest`)**: `previousBaseline=null` 시 `childProfile.lastHomeMission`/`completedSessionCount` 폴백 보강 및 `emotionScores`를 `Map<String, Double>`로 수신해 대소문자·공백·미지원 키 방어 정규화(`EmotionType.normalizeEmotionScores`, 400 방지).
+- **BE 실연동 검수 수정 6건 (`12/18`)**: ① `WhisperSttClient`·`GmsAiConfig` HTTP/1.1 + `Content-Length` 명시 multipart 직렬화(Cloudflare 400 해결) 및 STT 외부 실패 `503`(`WhisperSttException`) vs 무응답 `NO_RESPONSE` 분리, ② `ClinicalMetricsAnalyzer.averageNonNull` `null` 필터링, ③ `RuleBasedSafetyDetector` `"없어졌으면"`/`"사라졌으면"`/`"부수고 싶어"` 보강, ④ `DialogueDraftValidator`·`DialogueSessionService`·`FallbackContentLoader` 1~3턴 정답·오답 셔플(`"잘 모르겠어"` 3번 고정), ⑤ `ChildProfileContext.emotionStats` 수신 및 누적, ⑥ `KoreanParticles` 받침 기반 호격/서술격 조사(`"하늘아"`, `"지민이야"`) 적용.
+- **30,000 Credit 예산 최적화 (`12/18`)**: `AI_REPORT_MODEL` 기본값을 `gpt-6-astra`(100cr) → **`gpt-4.1`(16cr)**로 전환하고, `CoachingAudioCache.prepareSession`에서 말하기 힌트(`SCENARIO_SPEECH_HINT`) TTS(20cr)를 사전 합성하지 않고 **실제 2차 발화 실패 시에만 지연 합성+캐싱**하도록 변경.
 - **`ponytail-audit` 품질·부하·보안 하드닝 추가 반영 (의도된 설계 #12, #14, #15 제외 12건 전부 수정)**:
   - **부하/동시성(#1, #7, #13)**: `aiAsyncExecutor` Java 21 가상 스레드 전환(스레드 풀 데드락 제거), `CoachingAudioCache` 전역 캐시 `computeIfAbsent` 싱글플라이트 & `prepareSession` 인사 외 힌트/축하 진정한 비동기 처리, `FallbackContentLoader` classpath 캐싱
   - **안전/보안(#2, #4, #6, #8)**: `SafetyGuardService` Tier-2 `risk=true` 시 Fail-Closed(`ANXIETY` 폴백), `POST /api/ai/health/prompt-test` 고정 1줄 프롬프트 제한, `DialogueSessionService` 비동기 리파인 `comm_level` 글자수 제한 추가, `TopicPromptSummarizerService` LangChain4j `AiServices` + `SafetyInputGuardrail` 실연동
@@ -599,7 +601,7 @@ CREATE TABLE child_learning_profiles (
 | `AI_CHAT_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 짧은 대화 4턴 Draft 생성 모델 (`16 Credit`, `jsonMode=true`) |
 | `AI_FAST_MODEL` | AI 서버 | 선택 | `gpt-6-luna` | 방안 D 오답 선제 리파인·프롬프트 요약 모델 |
 | `AI_EVAL_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 영상편지 공감 발화 Tier-2 판정 모델 (`16 Credit`, `jsonMode=true`, 6단계 실측 평균 `1.74s` 확정) |
-| `AI_REPORT_MODEL` | AI 서버 | 선택 | `gpt-6-astra` | 비동기 AI 성장 리포트 모델 (`100 Credit`, `jsonMode=true`, 7단계 실측 41.3s 최고 임상 완성도 확정) |
+| `AI_REPORT_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 비동기 AI 성장 리포트 모델 (`16 Credit`, `jsonMode=true`, `gpt-6-astra` 대비 6.2배 비용 절감 및 17.6s 응답) |
 | `AI_STT_MODEL` | AI 서버 | 선택 | `whisper-1` | 영상편지 음성 인식(STT) 모델 |
 | `AI_TTS_MODEL` | AI 서버 | 선택 | `gpt-4o-mini-tts` | 영상편지 실패 시 친절한 음성 코칭(TTS) 생성 모델 (`20 Credit`) |
 | `AI_TIMEOUT_SECONDS` | AI 서버 | 선택 | `10` | 실시간 대화·판정 LLM 호출 타임아웃(`NF1308` 10초 초과 시 Fallback) |

@@ -44,7 +44,7 @@ public record GmsAiProperties(
             evalModel = "gpt-4.1";
         }
         if (reportModel == null || reportModel.isBlank()) {
-            reportModel = "gpt-6-astra";
+            reportModel = "gpt-4.1";
         }
         if (sttModel == null || sttModel.isBlank()) {
             sttModel = "whisper-1";

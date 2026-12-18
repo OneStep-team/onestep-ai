@@ -48,6 +48,7 @@ public class GmsAiConfig {
     @Bean(name = "gmsOpenAiRestClient")
     public RestClient gmsOpenAiRestClient(RestClient.Builder builder, GmsAiProperties props) {
         HttpClient httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);

@@ -4,6 +4,7 @@ import com.onestep.ai.common.model.ChoiceType;
 import com.onestep.ai.common.model.ClosingChoice;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.common.model.TurnRole;
+import com.onestep.ai.dialogue.DialogueDraftValidator;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -44,7 +45,7 @@ public class FallbackContentLoader {
             try {
                 SessionDialogueDraft parsed = jsonMapper.readValue(dbDefaultContentJson, SessionDialogueDraft.class);
                 if (isValidDraft(parsed)) {
-                    return parsed.withFallback(true);
+                    return DialogueDraftValidator.shuffleDraftStandardChoices(parsed.withFallback(true));
                 }
                 log.warn("[Fallback] DB default_content 구조가 불완전하여 classpath 백업으로 대체합니다. place={}", resolvedPlace);
             } catch (Exception e) {
@@ -68,13 +69,14 @@ public class FallbackContentLoader {
                 k -> readClasspathDraft(resolvedPlace)
         );
         if (normalizedLevel == 2) {
-            return base;
+            return DialogueDraftValidator.shuffleDraftStandardChoices(base);
         }
         String cacheKey = resolvedPlace.name() + "_L" + normalizedLevel;
-        return classpathCache.computeIfAbsent(
+        SessionDialogueDraft adapted = classpathCache.computeIfAbsent(
                 cacheKey,
                 ignored -> adaptForCommLevel(base, resolvedPlace, normalizedLevel)
         );
+        return DialogueDraftValidator.shuffleDraftStandardChoices(adapted);
     }
 
     private SessionDialogueDraft readClasspathDraft(PlaceCode resolvedPlace) {

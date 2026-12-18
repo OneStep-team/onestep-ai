@@ -127,4 +127,62 @@ class ClinicalMetricsAnalyzerTest {
         assertThat(profile.confusedEmotionPairs()).containsEntry(EmotionType.SAD, EmotionType.NEUTRAL);
         assertThat(profile.emotionStats().get(EmotionType.SAD).successes()).isEqualTo(1);
     }
+
+    @Test
+    void handlesAllNullVideoMetricsWithoutNpeAndAccumulatesChildProfileEmotionStats() {
+        ClinicalMetricsAnalyzer analyzer = new ClinicalMetricsAnalyzer(new VideoLetterSessionTracker());
+
+        ReportGenerateRequest req = new ReportGenerateRequest(
+                902L,
+                SessionStatus.DONE,
+                PlaceCode.BAKERY,
+                "지유",
+                6L,
+                "생일 케이크 사는 날",
+                "지유 생일",
+                EmotionType.HAPPY,
+                "감정 공감",
+                ClosingChoice.VIDEO_LETTER,
+                false,
+                120,
+                new ChildProfileContext(
+                        1L, "하늘", 7, 2, "케이크", null, "감정 공감",
+                        List.of(1L), List.of("그네(HAPPY)"), "SUNNY", 20.0,
+                        2, Map.of(), null, List.of(), "직전 미션",
+                        Map.of(
+                                EmotionType.HAPPY, new UpdatedLearningProfile.EmotionStat(2, 1, 50.0),
+                                EmotionType.SAD, new UpdatedLearningProfile.EmotionStat(1, 0, 0.0)
+                        )
+                ),
+                List.of(new ChatTurnMetric(1, TurnRole.EMOTION, "내 기분 어때?", "웃는 얼굴", List.of(
+                        new ChatAnswerMetric(1, "기뻐 보여", true, false, false, null, ChoiceType.COOPERATIVE, false, 2000)
+                ))),
+                List.of(new VideoLetterAttemptMetric(
+                        1, false, EmotionType.HAPPY, EmotionType.HAPPY,
+                        null, null, null, null,
+                        null, null, null,
+                        "생일 축하해", true, true, true,
+                        VideoLetterFailureReason.NONE, null, false, null,
+                        ExpressionCue.NONE, 1800, 2600, false, 2, Map.of()
+                )),
+                List.of(),
+                null,
+                List.of()
+        );
+
+        ClinicalMetricsAnalyzer.AnalysisBundle bundle = analyzer.analyze(req);
+        ClinicalMetricsSummary m = bundle.metrics();
+
+        assertThat(m.avgConfidence()).isNull();
+        assertThat(m.maxPeakConfidence()).isNull();
+        assertThat(m.avgTargetMatchRatio()).isNull();
+        assertThat(m.avgEyeContactRatio()).isNull();
+        assertThat(req.childProfile().resolveWeakestEmotion()).isEqualTo(EmotionType.SAD);
+
+        UpdatedLearningProfile profile = bundle.initialProfileSnapshot();
+        assertThat(profile.emotionStats().get(EmotionType.HAPPY).attempts()).isEqualTo(3);
+        assertThat(profile.emotionStats().get(EmotionType.HAPPY).successes()).isEqualTo(2);
+        assertThat(profile.emotionStats().get(EmotionType.HAPPY).successRate()).isEqualTo(66.7);
+        assertThat(profile.emotionStats().get(EmotionType.SAD).attempts()).isEqualTo(1);
+    }
 }

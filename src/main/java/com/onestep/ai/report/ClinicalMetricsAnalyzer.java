@@ -416,8 +416,10 @@ public class ClinicalMetricsAnalyzer {
         }
 
         Map<EmotionType, UpdatedLearningProfile.EmotionStat> emotionStats = new EnumMap<>(EmotionType.class);
-        if (prev != null) {
+        if (prev != null && !prev.cumulativeEmotionStats().isEmpty()) {
             emotionStats.putAll(prev.cumulativeEmotionStats());
+        } else if (req.childProfile().emotionStats() != null && !req.childProfile().emotionStats().isEmpty()) {
+            emotionStats.putAll(req.childProfile().emotionStats());
         }
         UpdatedLearningProfile.EmotionStat curStat = emotionStats.getOrDefault(
                 req.targetEmotion(), new UpdatedLearningProfile.EmotionStat(0, 0, 0.0)
@@ -475,8 +477,11 @@ public class ClinicalMetricsAnalyzer {
         if (values == null || values.isEmpty()) {
             return null;
         }
-        double avg = values.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
-        return roundN(avg, scale);
+        var optAvg = values.stream()
+                .filter(v -> v != null && Double.isFinite(v))
+                .mapToDouble(Double::doubleValue)
+                .average();
+        return optAvg.isPresent() ? roundN(optAvg.getAsDouble(), scale) : null;
     }
 
     private static int countWords(String text) {

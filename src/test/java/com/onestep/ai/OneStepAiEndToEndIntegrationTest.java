@@ -11,6 +11,7 @@ import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.common.model.ReportStatus;
 import com.onestep.ai.common.model.SessionStatus;
 import com.onestep.ai.common.model.TurnRole;
+import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.dialogue.CreateDraftRequest;
 import com.onestep.ai.dialogue.CreateDraftResponse;
 import com.onestep.ai.dialogue.NextTurnRequest;
@@ -38,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.ParameterizedTypeReference;
@@ -65,6 +67,9 @@ class OneStepAiEndToEndIntegrationTest {
     @LocalServerPort
     private int port;
 
+    @Autowired
+    private GmsAiProperties properties;
+
     @Test
     void executesCompleteOneStepAiLifecycleOverHttp() {
         RestClient client = RestClient.create("http://localhost:" + port);
@@ -78,14 +83,14 @@ class OneStepAiEndToEndIntegrationTest {
         assertThat(health).isNotNull();
         assertThat(health.status()).isEqualTo("UP");
         assertThat(health.models())
-                .containsEntry("chat", "gpt-4.1")
-                .containsEntry("fast", "gpt-6-luna")
-                .containsEntry("eval", "gpt-4.1")
-                .containsEntry("report", "gpt-6-astra")
-                .containsEntry("stt", "whisper-1")
-                .containsEntry("tts", "gpt-4o-mini-tts");
-        assertThat(health.timeoutSeconds()).isEqualTo(10);
-        assertThat(health.reportTimeoutSeconds()).isEqualTo(60);
+                .containsEntry("chat", properties.chatModel())
+                .containsEntry("fast", properties.fastModel())
+                .containsEntry("eval", properties.evalModel())
+                .containsEntry("report", properties.reportModel())
+                .containsEntry("stt", properties.sttModel())
+                .containsEntry("tts", properties.ttsModel());
+        assertThat(health.timeoutSeconds()).isEqualTo(properties.timeoutSeconds());
+        assertThat(health.reportTimeoutSeconds()).isEqualTo(properties.reportTimeoutSeconds());
 
         // 2. 보호자 프롬프트 요약 (F1301)
         TopicSummarizeResponse topicSummary = client.post()

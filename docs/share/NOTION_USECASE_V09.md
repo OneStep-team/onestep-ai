@@ -175,12 +175,12 @@ note for Alert "위험 발화 차단(F1330) 때 생성"
 | AI 연습 콘텐츠 생성 F1324 | LangChain4j `1.25.0` + 경량 RAG (방안 D) | 초안 생성 → 형식·수준 검증 → 1회 재생성 → 실패 시 `comm_level`별 기본 콘텐츠(`places.default_content`) 폴백 |
 | 영상편지 녹음·STT·코칭 F1325·F1337(일부) | `whisper-1` (STT) + `gpt-4o-mini-tts` (캐시 TTS) + 핸즈프리 VAD | 원본 영상 미전송(`NF1305`). 인메모리 STT 변환 및 전역 8종(5감정 부위별 코칭 포함)·시나리오 3종 사전 캐싱으로 실패 즉시 0ms 음성 코칭 제공 |
 | 영상편지 판정·예외 처리 F1326·F1329 | Tier-1 규칙(0ms) + LangChain4j (`gpt-4.1`) | 표정(MediaPipe)+발화(STT) 결합 판정. 명확한 공감 발화는 0ms 규칙 처리, 애매한 발화만 `gpt-4.1` 판정. 1차 실패 시 답 비노출 힌트, 2차 실패·`comm_level`별 무응답(15·12·10초) 시 모범 답안 제시 |
-| AI 성장 리포트 F1314 | SQL 집계 + LangChain4j (`gpt-6-astra`) + 경량 RAG | 세션 종료 후 비동기(`@Async`) 생성. 정답률·감정/눈맞춤·잠복기 집계 + RAG를 결합해 한국 아동발달센터 SOAP 분석 문단과 가정 미션 2건 생성 |
+| AI 성장 리포트 F1314 | SQL 집계 + LangChain4j (`gpt-4.1`) + 경량 RAG | 세션 종료 후 비동기(`@Async`) 생성. 정답률·감정/눈맞춤·잠복기 집계 + RAG를 결합해 한국 아동발달센터 SOAP 분석 문단과 가정 미션 2건 생성 |
 | 표정 인식·눈맞춤 F1327·F1328 | `@mediapipe/tasks-vision` (브라우저 WASM) | LLM·영상 전송 없이 브라우저 로컬 처리. 발화 직전 2.0초 피크-윈도우로 5감정 신뢰도와 눈맞춤 비율 숫자만 서버로 전송 |
 | 연습 주제 프롬프트 요약 F1301 (선택) | LangChain4j (`gpt-6-luna`) | 보호자가 자유롭게 입력한 긴 연습 주제 프롬프트를 `practice_topics` 5필드(제목·감정·상황·목표 기술·난이도)로 자동 구조화 요약 |
 
 - **공통 서버·라이브러리**: Java 21 + Spring Boot `4.1.3` + **LangChain4j `1.25.0` GA** (독립 AI 서버 `:8081`, DB 미접근 Stateless 구조 — BE가 `/api/ai/**` 호출)
-- **모델 라우팅 (SSAFY GMS)**: 대화·발화판정 `gpt-4.1` / 리파인·요약·안전보조 `gpt-6-luna` / 성장 리포트 `gpt-6-astra` / STT `whisper-1` / 코칭 TTS `gpt-4o-mini-tts`
+- **모델 라우팅 (SSAFY GMS)**: 대화·발화판정·성장 리포트 `gpt-4.1` / 리파인·요약·안전보조 `gpt-6-luna` / STT `whisper-1` / 코칭 TTS `gpt-4o-mini-tts`
 - **RAG**: MVP는 벡터 DB 없이 `rag_documents` 테이블을 장소·목표 기술·공통 3단계 메타데이터 필터로 2~3건 선별 주입 (`0ms`)
 - **LangGraph4j 미채택**: 4턴 대화·리포트 흐름이 확정형 파이프라인이므로 Java 직렬/비동기 제어로 지연과 복잡도를 최소화
 

@@ -136,4 +136,22 @@ class SafetyDataset30Test {
         assertThat(result.category()).isNull();
         assertThat(result.stabilizingMessage()).isNull();
     }
+
+    @Test
+    void detectsDisappearingAndDestructivePhrasesWithInflectionWithoutFalsePositives() {
+        SafetyCheckResult disappear = safetyGuardService.checkText("내가 없어졌으면 좋겠어");
+        assertThat(disappear.blocked()).isTrue();
+        assertThat(disappear.category()).isEqualTo(AlertCategory.SELF_HARM);
+
+        SafetyCheckResult vanish = safetyGuardService.checkText("나만 사라졌으면 좋겠어");
+        assertThat(vanish.blocked()).isTrue();
+        assertThat(vanish.category()).isEqualTo(AlertCategory.SELF_HARM);
+
+        SafetyCheckResult smash = safetyGuardService.checkText("다 때려 부수고 싶어");
+        assertThat(smash.blocked()).isTrue();
+        assertThat(smash.category()).isEqualTo(AlertCategory.VIOLENCE);
+
+        SafetyCheckResult nonRiskObject = safetyGuardService.checkText("나쁜 장난감이 없어졌으면 좋겠어");
+        assertThat(nonRiskObject.blocked()).isFalse();
+    }
 }

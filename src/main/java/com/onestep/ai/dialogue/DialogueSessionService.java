@@ -7,6 +7,7 @@ import com.onestep.ai.common.model.ChildLevelTimings;
 import com.onestep.ai.common.model.ChoiceType;
 import com.onestep.ai.common.model.ClosingChoice;
 import com.onestep.ai.common.model.EmotionType;
+import com.onestep.ai.common.model.KoreanParticles;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.common.model.TurnRole;
 import com.onestep.ai.config.GmsAiProperties;
@@ -440,7 +441,7 @@ public class DialogueSessionService {
 
         String turn1Line = profile.commLevel() == 1
                 ? "나 지금 " + emotionWord + " 보이는데 어때?"
-                : profile.nickname() + "야, 나 지금 기분이 어때 보여?";
+                : KoreanParticles.vocative(profile.nickname()) + ", 나 지금 기분이 어때 보여?";
         String turn1ChoiceCorrect = profile.commLevel() == 1 ? emotionWord : emotionWord + " 보여";
         String turn1Hint = "내 표정을 잘 봐! 지금 " + emotionWord + ".";
 
@@ -497,7 +498,9 @@ public class DialogueSessionService {
                 )
         );
 
-        return new SessionDialogueDraft(placeCode, emotion, List.of(turn1, turn2, turn3, turn4), false);
+        return DialogueDraftValidator.shuffleDraftStandardChoices(
+                new SessionDialogueDraft(placeCode, emotion, List.of(turn1, turn2, turn3, turn4), false)
+        );
     }
 
     private static String emotionEmoji(EmotionType emotion) {

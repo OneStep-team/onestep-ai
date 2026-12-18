@@ -83,6 +83,8 @@ public class VideoLetterController {
             @RequestPart(value = "audio", required = false) MultipartFile audio
     ) throws IOException {
         byte[] bytes = (audio != null && !audio.isEmpty()) ? audio.getBytes() : null;
-        return videoLetterService.evaluate(metadata, bytes);
+        String filename = audio != null ? audio.getOriginalFilename() : null;
+        String mimeType = audio != null ? audio.getContentType() : null;
+        return videoLetterService.evaluate(metadata, bytes, filename, mimeType);
     }
 }

@@ -131,7 +131,7 @@ public class TopicRecommendationEngine {
                 .filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(id -> id, Collectors.counting()));
 
-        EmotionType weakestEmotion = profile != null ? profile.weakestEmotion() : null;
+        EmotionType weakestEmotion = profile != null ? profile.resolveWeakestEmotion() : null;
         String weakestSkill = profile != null ? profile.weakestTargetSkill() : null;
 
         double[] weights = new double[pool.size()];

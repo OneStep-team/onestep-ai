@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.onestep.ai.common.model.ChildLevelTimings;
 import com.onestep.ai.common.model.EmotionType;
+import com.onestep.ai.common.model.KoreanParticles;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.dialogue.SessionDraftCache;
 import com.onestep.ai.fallback.DialogueChoice;
@@ -23,7 +24,7 @@ import org.springframework.stereotype.Component;
 /**
  * 영상편지 0ms 음성 코칭 캐시.
  * 1) 전역 고정 캐시: 부위별 표정 보정 6종 + 칭찬 브릿지 2종 (서버 최초 1회 합성 후 영구 재사용)
- * 2) 세션 시나리오 캐시: SCR-SES-002 전환 예고 진입 시 앞선 대화 맥락에 맞춘 NPC 시작 인사·말하기 힌트·성공 축하 3종 사전 합성
+ * 2) 세션 시나리오 캐시: SCR-SES-002 전환 예고 진입 시 앞선 대화 맥락에 맞춘 NPC 시작 인사·성공 축하 사전 합성 (말하기 힌트는 실제 2차 실패 시에만 지연 합성)
  */
 @Component
 public class CoachingAudioCache {
@@ -168,14 +169,11 @@ public class CoachingAudioCache {
         CompletableFuture<FeedbackAudioClip> greetingFuture = CompletableFuture.supplyAsync(
                 () -> synthesizeClip("NPC_GREETING", greetingText, true), aiAsyncExecutor
         );
-        CompletableFuture<FeedbackAudioClip> hintFuture = CompletableFuture.supplyAsync(
-                () -> synthesizeClip("SCENARIO_SPEECH_HINT", speechHintText, true), aiAsyncExecutor
-        );
         CompletableFuture<FeedbackAudioClip> successFuture = CompletableFuture.supplyAsync(
                 () -> synthesizeClip("SCENARIO_SUCCESS", successText, true), aiAsyncExecutor
         );
 
-        // 인사 음성만 즉시 대기해 응답 지연을 최소화하고, 힌트·축하 음성은 진정한 백그라운드 완료 시 캐시에 반영
+        // 인사·축하 음성만 준비하고(말하기 힌트는 실제 2차 실패 시에만 지연 합성), 축하 음성은 백그라운드 완료 시 캐시에 반영
         FeedbackAudioClip greetingClip = greetingFuture.join();
         FeedbackAudioClip pendingHint = new FeedbackAudioClip("SCENARIO_SPEECH_HINT", speechHintText, null, "audio/mpeg");
         FeedbackAudioClip pendingSuccess = new FeedbackAudioClip("SCENARIO_SUCCESS", successText, null, "audio/mpeg");
@@ -194,15 +192,15 @@ public class CoachingAudioCache {
         );
         if (sessionId != null) {
             scenarioCache.put(sessionId, initialBundle);
-            CompletableFuture.allOf(hintFuture, successFuture).thenRun(() ->
+            successFuture.thenAccept(resolvedSuccess ->
                     scenarioCache.asMap().computeIfPresent(sessionId, (id, existing) -> existing == initialBundle
                             ? new ScenarioAudioBundle(
                             greetingText,
                             greetingClip,
                             speechHintText,
-                            hintFuture.join(),
+                            existing.speechHintClip(),
                             successText,
-                            successFuture.join(),
+                            resolvedSuccess,
                             modelSpeech,
                             topicTitle,
                             emotion,
@@ -269,6 +267,33 @@ public class CoachingAudioCache {
                 emotion,
                 req.commLevel()
         );
+    }
+
+    public FeedbackAudioClip getOrSynthesizeSpeechHint(
+            Long sessionId,
+            ScenarioAudioBundle scenario,
+            boolean includeTts
+    ) {
+        FeedbackAudioClip current = scenario.speechHintClip();
+        if (!includeTts || (current != null && current.audioBase64() != null)) {
+            return current;
+        }
+        FeedbackAudioClip synthesized = synthesizeClip("SCENARIO_SPEECH_HINT", scenario.speechHintText(), true);
+        if (sessionId != null && synthesized.audioBase64() != null) {
+            scenarioCache.asMap().computeIfPresent(sessionId, (id, existing) -> new ScenarioAudioBundle(
+                    existing.greetingText(),
+                    existing.greetingClip(),
+                    existing.speechHintText(),
+                    synthesized,
+                    existing.successText(),
+                    existing.successClip(),
+                    existing.modelAnswerSpeech(),
+                    existing.topicTitle(),
+                    existing.targetEmotion(),
+                    existing.commLevel()
+            ));
+        }
+        return synthesized;
     }
 
     public FeedbackAudioClip synthesizeClip(String kind, String text, boolean includeTts) {
@@ -345,14 +370,16 @@ public class CoachingAudioCache {
             case SURPRISED -> "깜짝 놀란 표정으로";
             case NEUTRAL -> "편안한 표정으로";
         };
+        String childVocative = KoreanParticles.vocative(childName);
+        String npcCopula = KoreanParticles.copula(npcName);
         if (commLevel == 1) {
-            return childName + "야, 안녕! 나는 " + npcName + "야. " + emotionAction + " 한 마디 말해 줘!";
+            return childVocative + ", 안녕! 나는 " + npcCopula + ". " + emotionAction + " 한 마디 말해 줘!";
         }
         if (commLevel == 3) {
-            return childName + "야, 나 " + npcName + "야! 아까 '" + topicTitle + "' 이야기 기억나지? 내 표정을 보고 "
+            return childVocative + ", 나 " + npcCopula + "! 아까 '" + topicTitle + "' 이야기 기억나지? 내 표정을 보고 "
                     + emotionAction + " 네 생각을 말해 줄래?";
         }
-        return childName + "야, 나 " + npcName + "야! 아까 '" + topicTitle + "' 이야기처럼 나처럼 "
+        return childVocative + ", 나 " + npcCopula + "! 아까 '" + topicTitle + "' 이야기처럼 나처럼 "
                 + emotionAction + " 한 마디 해 줄래?";
     }
 
@@ -364,12 +391,13 @@ public class CoachingAudioCache {
     }
 
     private static String buildSuccessText(String childName, String npcName, EmotionType emotion, String topicTitle) {
+        String childVocative = KoreanParticles.vocative(childName);
         return switch (emotion) {
-            case HAPPY -> "와, " + childName + "야! 활짝 웃으면서 기쁜 마음 전해 줘서 " + npcName + "도 정말 행복해!";
-            case SAD -> childName + "야, 따뜻한 표정으로 '" + topicTitle + "' 위로해 줘서 정말 고마워!";
-            case ANGRY -> childName + "야, 내 속상한 마음을 꼭 짚어서 편들어 주니까 마음이 풀렸어! 고마워!";
-            case SURPRISED -> "우와, " + childName + "야! 놀란 표정도 말도 진짜 딱 맞았어! 고마워!";
-            case NEUTRAL -> childName + "야, 차분하고 친절하게 말해 줘서 정말 고마워! 또 만나자!";
+            case HAPPY -> "와, " + childVocative + "! 활짝 웃으면서 기쁜 마음 전해 줘서 " + npcName + "도 정말 행복해!";
+            case SAD -> childVocative + ", 따뜻한 표정으로 '" + topicTitle + "' 위로해 줘서 정말 고마워!";
+            case ANGRY -> childVocative + ", 내 속상한 마음을 꼭 짚어서 편들어 주니까 마음이 풀렸어! 고마워!";
+            case SURPRISED -> "우와, " + childVocative + "! 놀란 표정도 말도 진짜 딱 맞았어! 고마워!";
+            case NEUTRAL -> childVocative + ", 차분하고 친절하게 말해 줘서 정말 고마워! 또 만나자!";
         };
     }
 
