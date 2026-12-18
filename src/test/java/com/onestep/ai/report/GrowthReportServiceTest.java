@@ -175,4 +175,59 @@ class GrowthReportServiceTest {
         assertThat(resp.summary()).contains("미진행").contains("쉬어 갔습니다");
         assertThat(resp.homeMission()).contains("가정연계");
     }
+
+    @Test
+    void fallsBackToChildProfileLastHomeMissionAndSessionCountWhenPreviousBaselineIsNull() {
+        GrowthReportService service = createService(true, "", mock(ChatModel.class));
+        String prevMission = "거울 보며 슬픔 표정 3초 놀이";
+
+        ReportGenerateRequest req = new ReportGenerateRequest(
+                1003L,
+                SessionStatus.DONE,
+                PlaceCode.PLAYGROUND,
+                "민수",
+                2L,
+                "무너진 모래성",
+                "모래성이 무너져서 속상한 상황",
+                EmotionType.SAD,
+                "위로하기",
+                ClosingChoice.VIDEO_LETTER,
+                false,
+                140,
+                new ChildProfileContext(
+                        1L, "하늘", 7, 2, "모래", EmotionType.SAD, "위로하기",
+                        List.of(), List.of(), "SUNNY", 20.0,
+                        4, Map.of(), null, List.of(), prevMission
+                ),
+                List.of(new ChatTurnMetric(1, TurnRole.EMOTION, "나 지금 기분이 어때?", "눈매를 봐", List.of(
+                        new ChatAnswerMetric(1, "슬퍼 보여", true, false, false, null, null, false, 2200)
+                ))),
+                List.of(new VideoLetterAttemptMetric(
+                        1, false, EmotionType.SAD, EmotionType.NEUTRAL,
+                        0.60, 0.60, 20.0, 200, 70.0, 100.0, 0,
+                        "속상했겠다", false, true, false,
+                        VideoLetterFailureReason.EXPRESSION_MISMATCH, null, false, null,
+                        ExpressionCue.SOFTEN_BROWS_AND_MOUTH, 2100, 2500, false, 1, Map.of()
+                )),
+                List.of(),
+                null,
+                List.of()
+        );
+
+        ClinicalMetricsAnalyzer analyzer = new ClinicalMetricsAnalyzer(new VideoLetterSessionTracker());
+        var bundle = analyzer.analyze(req);
+        String userPrompt = new ReportPromptBuilder().buildUserPrompt(
+                req, bundle.metrics(), bundle.resolvedVideoAttempts(), "- [공통] 테스트 근거"
+        );
+
+        assertThat(userPrompt)
+                .contains("누적 회기=4")
+                .contains("직전 가정 미션=" + prevMission)
+                .doesNotContain("이전 baseline 없음 (초기 회기)");
+
+        ReportGenerateResponse resp = service.generate(req);
+        assertThat(resp.status()).isEqualTo(ReportStatus.DONE);
+        assertThat(resp.detail().homeMissions()).isNotEmpty();
+        assertThat(resp.detail().homeMissions().get(0).title()).isNotEqualTo(prevMission);
+    }
 }

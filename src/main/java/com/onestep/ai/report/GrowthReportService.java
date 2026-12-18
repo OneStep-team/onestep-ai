@@ -300,7 +300,13 @@ public class GrowthReportService {
             String targetSkill,
             List<RagDocumentInput> ragDocs
     ) {
-        String prevTitle = req.previousBaseline() != null ? req.previousBaseline().lastHomeMission() : null;
+        String prevTitle = (req.previousBaseline() != null
+                && req.previousBaseline().lastHomeMission() != null
+                && !req.previousBaseline().lastHomeMission().isBlank())
+                ? req.previousBaseline().lastHomeMission().trim()
+                : (req.childProfile().lastHomeMission() != null && !req.childProfile().lastHomeMission().isBlank()
+                        ? req.childProfile().lastHomeMission().trim()
+                        : null);
         String baseTitle1 = m.dominantExpressionCue() != null
                 ? "거울 보며 " + emotionKo + " 표정 3초 놀이"
                 : emotionKo + " 마음 단어 카드 찾기 놀이";

@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -12,7 +14,9 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
@@ -118,5 +122,66 @@ class VideoLetterControllerTest {
         assertThat(response.isSuccess()).isTrue();
         assertThat(response.playEndingAnimation()).isTrue();
         assertThat(response.speechText()).isNotBlank();
+    }
+
+    @Test
+    void acceptsLowercaseAndUnknownEmotionScoresKeysWithout400Error() {
+        Map<String, Double> raw = new HashMap<>();
+        raw.put("happy", 0.85);
+        raw.put(" neutral ", 0.15);
+        raw.put("HAPPY", 0.70);
+        raw.put("unknown_key", 0.99);
+        raw.put("sad", 1.5);
+        raw.put("angry", Double.NaN);
+        raw.put("surprised", null);
+        raw.put(null, 0.5);
+
+        Map<String, Double> normalized = EmotionType.normalizeEmotionScores(raw);
+        assertThat(normalized)
+                .containsEntry("HAPPY", 0.85)
+                .containsEntry("NEUTRAL", 0.15)
+                .containsEntry("SAD", 1.0)
+                .doesNotContainKeys("happy", "unknown_key", "ANGRY", "SURPRISED");
+
+        RestClient client = RestClient.create("http://localhost:" + port);
+        String rawJson = """
+                {
+                  "sessionId": 112,
+                  "attemptNo": 1,
+                  "isGuided": false,
+                  "npcName": "지유",
+                  "placeCode": "BAKERY",
+                  "commLevel": 2,
+                  "targetEmotion": "HAPPY",
+                  "topicTitle": "생일 케이크 사는 날",
+                  "topicSituation": "지유 생일이라 기쁜 날",
+                  "targetSkill": "감정 공감",
+                  "detectedEmotion": "HAPPY",
+                  "confidence": 0.88,
+                  "eyeContactRatio": 82.0,
+                  "isExpressionOk": true,
+                  "expressionCue": "NONE",
+                  "speechText": "생일 축하해 나도 기뻐",
+                  "includeTtsAudio": false,
+                  "peakConfidence": 0.90,
+                  "targetMatchRatio": 79.0,
+                  "emotionScores": {
+                    "happy": 0.85,
+                    " neutral ": 0.15,
+                    "unknown_key": 0.99
+                  }
+                }
+                """;
+
+        ResponseEntity<VideoLetterEvaluateResponse> entity = client.post()
+                .uri("/api/ai/video-letter/evaluate")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(rawJson)
+                .retrieve()
+                .toEntity(VideoLetterEvaluateResponse.class);
+
+        assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(entity.getBody()).isNotNull();
+        assertThat(entity.getBody().isSuccess()).isTrue();
     }
 }

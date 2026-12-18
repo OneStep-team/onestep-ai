@@ -93,13 +93,28 @@ public class ReportPromptBuilder {
                 .collect(Collectors.joining("\n"));
 
         var prev = req.previousBaseline();
-        String trendBlock = prev == null
-                ? "이전 baseline 없음 (초기 회기)"
-                : "누적 회기=" + (prev.previousSessionCount() != null ? prev.previousSessionCount() : 0)
-                + ", 이전 1차 정답률=" + valueOrNa(prev.prevShortChatFirstTryRate(), "%")
-                + ", 이전 영상편지 성공률=" + valueOrNa(prev.prevVideoLetterSuccessRate(), "%")
-                + ", 이전 평균 눈맞춤=" + valueOrNa(prev.prevAvgEyeContactRatio(), "%")
-                + ", 직전 가정 미션=" + (prev.lastHomeMission() != null ? prev.lastHomeMission() : "없음");
+        String resolvedLastMission = firstNonBlank(
+                prev != null ? prev.lastHomeMission() : null,
+                req.childProfile().lastHomeMission()
+        );
+        Integer resolvedPrevSessions = (prev != null && prev.previousSessionCount() != null)
+                ? prev.previousSessionCount()
+                : req.childProfile().completedSessionCount();
+
+        String trendBlock;
+        if (prev != null) {
+            trendBlock = "누적 회기=" + (resolvedPrevSessions != null ? resolvedPrevSessions : 0)
+                    + ", 이전 1차 정답률=" + valueOrNa(prev.prevShortChatFirstTryRate(), "%")
+                    + ", 이전 영상편지 성공률=" + valueOrNa(prev.prevVideoLetterSuccessRate(), "%")
+                    + ", 이전 평균 눈맞춤=" + valueOrNa(prev.prevAvgEyeContactRatio(), "%")
+                    + ", 직전 가정 미션=" + (resolvedLastMission != null ? resolvedLastMission : "없음");
+        } else if ((resolvedPrevSessions != null && resolvedPrevSessions > 0) || resolvedLastMission != null) {
+            trendBlock = "누적 회기=" + (resolvedPrevSessions != null ? resolvedPrevSessions : 0)
+                    + ", 직전 가정 미션=" + (resolvedLastMission != null ? resolvedLastMission : "없음")
+                    + " (세부 이전 baseline 미제공)";
+        } else {
+            trendBlock = "이전 baseline 없음 (초기 회기)";
+        }
 
         return """
                 [아동 및 회기 기본 정보]
@@ -216,5 +231,15 @@ public class ReportPromptBuilder {
             return "미측정";
         }
         return val + suffix;
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary.trim();
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback.trim();
+        }
+        return null;
     }
 }

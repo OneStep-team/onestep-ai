@@ -453,9 +453,11 @@ public class ClinicalMetricsAnalyzer {
             }
         }
 
-        String prevMission = prev != null && prev.lastHomeMission() != null
-                ? prev.lastHomeMission()
-                : req.childProfile().lastHomeMission();
+        String prevMission = (prev != null && prev.lastHomeMission() != null && !prev.lastHomeMission().isBlank())
+                ? prev.lastHomeMission().trim()
+                : (req.childProfile().lastHomeMission() != null && !req.childProfile().lastHomeMission().isBlank()
+                        ? req.childProfile().lastHomeMission().trim()
+                        : null);
 
         return new UpdatedLearningProfile(
                 baseCount + 1,

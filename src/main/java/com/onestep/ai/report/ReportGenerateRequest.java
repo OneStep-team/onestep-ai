@@ -93,12 +93,10 @@ public record ReportGenerateRequest(
             Integer speechDurationMs,
             Boolean lowVolumeDetected,
             Integer speechWordCount,
-            Map<EmotionType, Double> emotionScores
+            Map<String, Double> emotionScores
     ) {
         public VideoLetterAttemptMetric {
-            if (emotionScores == null) {
-                emotionScores = Map.of();
-            }
+            emotionScores = EmotionType.normalizeEmotionScores(emotionScores);
         }
     }
 

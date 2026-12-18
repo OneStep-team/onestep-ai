@@ -38,7 +38,7 @@ public record VideoLetterEvaluateRequest(
         Integer targetMatchedDurationMs,
         Double facePresenceRatio,
         Boolean lowVolumeDetected,
-        Map<EmotionType, Double> emotionScores
+        Map<String, Double> emotionScores
 ) {
     public VideoLetterEvaluateRequest {
         if (attemptNo < 1) {
@@ -60,9 +60,7 @@ public record VideoLetterEvaluateRequest(
         if (includeTtsAudio == null) {
             includeTtsAudio = Boolean.TRUE;
         }
-        if (emotionScores == null) {
-            emotionScores = Map.of();
-        }
+        emotionScores = EmotionType.normalizeEmotionScores(emotionScores);
     }
 
     public VideoLetterEvaluateRequest(

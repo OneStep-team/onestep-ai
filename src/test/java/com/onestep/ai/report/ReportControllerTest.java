@@ -117,4 +117,89 @@ class ReportControllerTest {
         assertThat(emptyAfter).isNotNull();
         assertThat(emptyAfter.attemptLogs()).isEmpty();
     }
+
+    @Test
+    void acceptsLowercaseAndUnknownEmotionScoresInReportGenerateRequest() {
+        RestClient client = RestClient.create("http://localhost:" + port);
+        String rawJson = """
+                {
+                  "sessionId": 778,
+                  "sessionStatus": "DONE",
+                  "placeCode": "BAKERY",
+                  "npcName": "지유",
+                  "topicId": 6,
+                  "topicTitle": "생일 케이크 사는 날",
+                  "topicSituation": "지유 생일이라 기쁜 날",
+                  "targetEmotion": "HAPPY",
+                  "targetSkill": "감정 공감",
+                  "closingChoice": "VIDEO_LETTER",
+                  "isFallback": false,
+                  "durationSeconds": 150,
+                  "childProfile": {
+                    "childId": 1,
+                    "nickname": "하늘",
+                    "age": 8,
+                    "commLevel": 2,
+                    "completedSessionCount": 3,
+                    "lastHomeMission": "거울 보며 기쁨 표정 놀이"
+                  },
+                  "chatTurns": [
+                    {
+                      "turnNo": 1,
+                      "turnRole": "EMOTION",
+                      "npcLine": "나 기분 어때?",
+                      "hint": "입꼬리 봐",
+                      "answers": [
+                        {
+                          "attemptNo": 1,
+                          "answerText": "기뻐 보여",
+                          "isCorrect": true,
+                          "isUnknown": false,
+                          "isBlocked": false,
+                          "responseLatencyMs": 2200
+                        }
+                      ]
+                    }
+                  ],
+                  "videoLetterAttempts": [
+                    {
+                      "attemptNo": 1,
+                      "isGuided": false,
+                      "targetEmotion": "HAPPY",
+                      "detectedEmotion": "HAPPY",
+                      "confidence": 0.91,
+                      "peakConfidence": 0.93,
+                      "targetMatchRatio": 80.0,
+                      "eyeContactRatio": 84.0,
+                      "speechText": "생일 축하해 정말 기뻐",
+                      "isExpressionOk": true,
+                      "isSpeechOk": true,
+                      "isSuccess": true,
+                      "failureReason": "NONE",
+                      "isBlocked": false,
+                      "expressionCue": "NONE",
+                      "emotionScores": {
+                        "happy": 0.91,
+                        "unknown_emotion": 0.5
+                      }
+                    }
+                  ],
+                  "safetyAlerts": [],
+                  "previousBaseline": null,
+                  "ragDocuments": []
+                }
+                """;
+
+        ResponseEntity<ReportGenerateResponse> entity = client.post()
+                .uri("/api/ai/reports/generate")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(rawJson)
+                .retrieve()
+                .toEntity(ReportGenerateResponse.class);
+
+        assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(entity.getBody()).isNotNull();
+        assertThat(entity.getBody().status()).isEqualTo(ReportStatus.DONE);
+        assertThat(entity.getBody().updatedLearningProfile().completedSessionCount()).isEqualTo(4);
+    }
 }
