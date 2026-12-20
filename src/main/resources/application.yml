@@ -26,16 +26,16 @@ ai:
     mock-enabled: ${AI_MOCK_ENABLED:false}
     log-requests: ${AI_LOG_REQUESTS:false}
   tts:
-    elevenlabs:
-      api-key: ${ELEVENLABS_API_KEY:}
-      base-url: ${ELEVENLABS_BASE_URL:https://api.elevenlabs.io/v1}
-      model-id: ${ELEVENLABS_MODEL_ID:eleven_flash_v2_5}
-      output-format: ${ELEVENLABS_OUTPUT_FORMAT:mp3_44100_128}
-      default-voice-id: ${ELEVENLABS_VOICE_DEFAULT:}
-      minsu-voice-id: ${ELEVENLABS_VOICE_MINSU:}
-      jiyu-voice-id: ${ELEVENLABS_VOICE_JIYU:}
-      stability: ${ELEVENLABS_STABILITY:0.5}
-      similarity-boost: ${ELEVENLABS_SIMILARITY_BOOST:0.75}
-      style: ${ELEVENLABS_STYLE:0.0}
-      speed: ${ELEVENLABS_SPEED:0.95}
-      timeout-seconds: ${ELEVENLABS_TIMEOUT_SECONDS:8}
+    typecast:
+      api-key: ${TYPECAST_API_KEY:}
+      base-url: ${TYPECAST_BASE_URL:https://api.typecast.ai}
+      model: ${TYPECAST_MODEL:ssfm-v30}
+      language: ${TYPECAST_LANGUAGE:kor}
+      audio-format: ${TYPECAST_AUDIO_FORMAT:mp3}
+      default-voice-id: ${TYPECAST_VOICE_DEFAULT:}
+      minsu-voice-id: ${TYPECAST_VOICE_MINSU:}
+      jiyu-voice-id: ${TYPECAST_VOICE_JIYU:}
+      volume: ${TYPECAST_VOLUME:100}
+      audio-pitch: ${TYPECAST_AUDIO_PITCH:0}
+      audio-tempo: ${TYPECAST_AUDIO_TEMPO:0.95}
+      timeout-seconds: ${TYPECAST_TIMEOUT_SECONDS:10}

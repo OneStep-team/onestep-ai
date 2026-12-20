@@ -2,8 +2,8 @@ package com.onestep.ai.client;
 
 import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.PlaceCode;
-import com.onestep.ai.config.ElevenLabsProperties;
 import com.onestep.ai.config.GmsAiProperties;
+import com.onestep.ai.config.TypecastProperties;
 import com.onestep.ai.fallback.FallbackContentLoader;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.Map;
@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiHealthController {
 
     private final GmsAiProperties properties;
-    private final ElevenLabsProperties elevenLabsProperties;
+    private final TypecastProperties typecastProperties;
     private final ChatModel chatDialogueModel;
     private final AiResilientExecutor resilientExecutor;
     private final ChildSafeJsonOutputGuardrail outputGuardrail;
@@ -30,14 +30,14 @@ public class AiHealthController {
 
     public AiHealthController(
             GmsAiProperties properties,
-            ElevenLabsProperties elevenLabsProperties,
+            TypecastProperties typecastProperties,
             @Qualifier("chatDialogueModel") ChatModel chatDialogueModel,
             AiResilientExecutor resilientExecutor,
             ChildSafeJsonOutputGuardrail outputGuardrail,
             FallbackContentLoader fallbackContentLoader
     ) {
         this.properties = properties;
-        this.elevenLabsProperties = elevenLabsProperties;
+        this.typecastProperties = typecastProperties;
         this.chatDialogueModel = chatDialogueModel;
         this.resilientExecutor = resilientExecutor;
         this.outputGuardrail = outputGuardrail;
@@ -46,8 +46,8 @@ public class AiHealthController {
 
     @GetMapping("/health")
     public HealthResponse health() {
-        String activeTtsModel = elevenLabsProperties.isConfigured()
-                ? "elevenlabs:" + elevenLabsProperties.modelId()
+        String activeTtsModel = typecastProperties.isConfigured()
+                ? "typecast:" + typecastProperties.model()
                 : properties.ttsModel();
         return new HealthResponse(
                 "UP",

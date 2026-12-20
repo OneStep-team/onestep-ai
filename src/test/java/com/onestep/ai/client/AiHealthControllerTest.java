@@ -2,8 +2,8 @@ package com.onestep.ai.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.onestep.ai.config.ElevenLabsProperties;
 import com.onestep.ai.config.GmsAiProperties;
+import com.onestep.ai.config.TypecastProperties;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,7 +26,7 @@ class AiHealthControllerTest {
     private GmsAiProperties properties;
 
     @Autowired
-    private ElevenLabsProperties elevenLabsProperties;
+    private TypecastProperties typecastProperties;
 
     @Test
     void healthEndpointReturnsModelConfigWithoutExposingApiKey() {
@@ -37,8 +37,8 @@ class AiHealthControllerTest {
                 .retrieve()
                 .body(String.class);
 
-        String expectedTts = elevenLabsProperties.isConfigured()
-                ? "elevenlabs:" + elevenLabsProperties.modelId()
+        String expectedTts = typecastProperties.isConfigured()
+                ? "typecast:" + typecastProperties.model()
                 : properties.ttsModel();
 
         assertThat(rawBody).contains("\"status\":\"UP\"");
@@ -56,8 +56,8 @@ class AiHealthControllerTest {
         if (properties.isApiKeyConfigured()) {
             assertThat(rawBody).doesNotContain(properties.apiKey());
         }
-        if (elevenLabsProperties.isApiKeyConfigured()) {
-            assertThat(rawBody).doesNotContain(elevenLabsProperties.apiKey());
+        if (typecastProperties.isApiKeyConfigured()) {
+            assertThat(rawBody).doesNotContain(typecastProperties.apiKey());
         }
     }
 

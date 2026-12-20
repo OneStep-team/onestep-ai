@@ -632,12 +632,12 @@ CREATE TABLE child_learning_profiles (
 
 ## 10. 추가 고도화 기록 (2026-12-20)
 
-- **ElevenLabs TTS (`eleven_flash_v2_5`) 연동 (`TtsClient`, `ElevenLabsProperties`, `ElevenLabsTtsClient`)**:
-  - `POST /text-to-speech/{voiceId}?output_format=mp3_44100_128`, `model_id=eleven_flash_v2_5`, `language_code=ko`, `voice_settings(stability=0.5, similarity_boost=0.75, style=0.0, speed=0.95)`.
-  - NPC별(`지유`/`민수`/기본) 보이스 ID 라우팅 지원, 전역 코칭 캐시 키를 `voiceKeyFor(npcName):{key}`로 분리(미설정/단일 보이스 시 `"default"` 공유).
-  - `ELEVENLABS_API_KEY` 및 보이스 ID 미설정·타임아웃·호출 실패 시 기존 `OpenAiTtsClient` (`gpt-4o-mini-tts`)로 자동 폴백.
-  - 감정별 `voice_settings` 차등 적용(방식 A: `HAPPY` 0.40/0.98, `SAD` 0.60/0.88, `ANGRY` 0.42/0.94, `SURPRISED` 0.38/0.98, `NEUTRAL` 0.55/0.93) 및 `OpenAiTtsClient` 폴백 감정 지시문 연동.
-  - `GET /api/ai/health`의 `models.tts`는 활성 시 `"elevenlabs:eleven_flash_v2_5"`, 미설정 시 기존 `gpt-4o-mini-tts` 표시. `GET /api/ai/video-letter/coaching-pack?npcName=` 선택 파라미터 추가(하위 호환 100%).
+- **Typecast TTS (`ssfm-v30`) 연동 (`TtsClient`, `TypecastProperties`, `TypecastTtsClient`)**:
+  - `POST https://api.typecast.ai/v1/text-to-speech`, `X-API-KEY` 헤더, `model=ssfm-v30`, `language=kor`, `output(volume=100, audio_pitch=0, audio_tempo, audio_format=mp3)`.
+  - NPC별(`지유`=여아 / `민수`=남아 / 기본) 보이스 ID 라우팅 지원, 전역 코칭 캐시 키를 `voiceKeyFor(npcName):{key}`로 분리(미설정/단일 보이스 시 `"default"` 공유).
+  - 5감정 프리셋 차등 적용(`HAPPY`: `happy`/1.0/0.98, `SAD`: `sad`/1.0/0.90, `ANGRY`: `angry`/0.8/0.95, `SURPRISED`: `toneup` 또는 `ssfm-v21` 시 `happy`/1.0/0.98, `NEUTRAL`: `normal`/1.0/설정값) 및 `OpenAiTtsClient` 폴백 감정 지시문 연동.
+  - 특정 보이스의 감정 프리셋 미지원(4xx) 시 동일 보이스 `normal` 프리셋으로 1회 자동 재시도 후, `TYPECAST_API_KEY`/보이스 미설정·타임아웃·호출 실패 시 `OpenAiTtsClient`(`gpt-4o-mini-tts`)로 자동 폴백.
+  - `GET /api/ai/health`의 `models.tts`는 활성 시 `"typecast:ssfm-v30"`, 미설정 시 기존 `gpt-4o-mini-tts` 표시. `GET /api/ai/video-letter/coaching-pack?npcName=` 선택 파라미터 지원(하위 호환 100%).
 - **끊김 없는 연속 영상통화 모드 (`mediapipe-client/`)**:
   - `voiceActivityDetector.js`: `resetForNextTurn()` 추가로 보정된 주변 소음 임계치를 유지한 채 2·3차 시도를 대기 없이 즉시 `LISTENING`으로 재개 (`listenStartMs` 첫 샘플 재초기화로 `NO_RESPONSE` 정상 감지 보장).
   - `useVideoLetterAi.js`: `continuous = true` 기본값 적용. `SPEECH_ENDED` 시 카메라/`RAF`/MediaPipe `onFrame`/`AudioContext`를 유지하고 현재 턴 `MediaRecorder`만 회수해 평가·피드백 재생 중에도 화면이 끊기지 않음(`turnBusy`로 에코 차단). 콜백이 `{ finished: true }`를 반환하거나 `stopCall()` 호출 시에만 종료, 그 외에는 새 `MediaRecorder`로 자동 다음 시도 진행. `onTurnStateChange` 상태 콜백 및 `stopCall`/`setNpcSpeaking`/`isRunning`/`getTurnState` 노출.

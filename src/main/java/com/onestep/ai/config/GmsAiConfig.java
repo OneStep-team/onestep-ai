@@ -63,31 +63,31 @@ public class GmsAiConfig {
         return configured.build();
     }
 
-    @Bean(name = "elevenLabsRestClient")
-    public RestClient elevenLabsRestClient(RestClient.Builder builder, ElevenLabsProperties elevenLabsProps) {
+    @Bean(name = "typecastRestClient")
+    public RestClient typecastRestClient(RestClient.Builder builder, TypecastProperties typecastProps) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(Duration.ofSeconds(elevenLabsProps.timeoutSeconds()));
+        requestFactory.setReadTimeout(Duration.ofSeconds(typecastProps.timeoutSeconds()));
 
         RestClient.Builder configured = builder
-                .baseUrl(elevenLabsProps.baseUrl())
+                .baseUrl(typecastProps.baseUrl())
                 .requestFactory(requestFactory);
-        if (elevenLabsProps.isApiKeyConfigured()) {
-            configured.defaultHeader("xi-api-key", elevenLabsProps.apiKey());
+        if (typecastProps.isApiKeyConfigured()) {
+            configured.defaultHeader("X-API-KEY", typecastProps.apiKey());
         }
-        if (elevenLabsProps.isConfigured()) {
-            log.info("[AI Init] elevenLabsRestClient -> 활성화 (model={}, defaultVoice={}, minsuVoice={}, jiyuVoice={})",
-                    elevenLabsProps.modelId(),
-                    elevenLabsProps.defaultVoiceId() != null && !elevenLabsProps.defaultVoiceId().isBlank(),
-                    elevenLabsProps.minsuVoiceId() != null && !elevenLabsProps.minsuVoiceId().isBlank(),
-                    elevenLabsProps.jiyuVoiceId() != null && !elevenLabsProps.jiyuVoiceId().isBlank());
-        } else if (elevenLabsProps.isApiKeyConfigured()) {
-            log.warn("[AI Init] elevenLabsRestClient -> ELEVENLABS_API_KEY는 설정되었으나 보이스 ID가 비어 있어 OpenAI TTS 폴백 사용. ELEVENLABS_VOICE_DEFAULT(또는 MINSU/JIYU)를 설정해 주세요.");
+        if (typecastProps.isConfigured()) {
+            log.info("[AI Init] typecastRestClient -> 활성화 (model={}, defaultVoice={}, minsuVoice={}, jiyuVoice={})",
+                    typecastProps.model(),
+                    typecastProps.defaultVoiceId() != null && !typecastProps.defaultVoiceId().isBlank(),
+                    typecastProps.minsuVoiceId() != null && !typecastProps.minsuVoiceId().isBlank(),
+                    typecastProps.jiyuVoiceId() != null && !typecastProps.jiyuVoiceId().isBlank());
+        } else if (typecastProps.isApiKeyConfigured()) {
+            log.warn("[AI Init] typecastRestClient -> TYPECAST_API_KEY는 설정되었으나 보이스 ID가 비어 있어 OpenAI TTS 폴백 사용. TYPECAST_VOICE_DEFAULT(또는 MINSU/JIYU)를 설정해 주세요.");
         } else {
-            log.info("[AI Init] elevenLabsRestClient -> 미설정 (OpenAI TTS 폴백 사용)");
+            log.info("[AI Init] typecastRestClient -> 미설정 (OpenAI TTS 폴백 사용)");
         }
         return configured.build();
     }

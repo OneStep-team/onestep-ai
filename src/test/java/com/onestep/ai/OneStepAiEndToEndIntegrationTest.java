@@ -11,8 +11,8 @@ import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.common.model.ReportStatus;
 import com.onestep.ai.common.model.SessionStatus;
 import com.onestep.ai.common.model.TurnRole;
-import com.onestep.ai.config.ElevenLabsProperties;
 import com.onestep.ai.config.GmsAiProperties;
+import com.onestep.ai.config.TypecastProperties;
 import com.onestep.ai.dialogue.CreateDraftRequest;
 import com.onestep.ai.dialogue.CreateDraftResponse;
 import com.onestep.ai.dialogue.NextTurnRequest;
@@ -72,7 +72,7 @@ class OneStepAiEndToEndIntegrationTest {
     private GmsAiProperties properties;
 
     @Autowired
-    private ElevenLabsProperties elevenLabsProperties;
+    private TypecastProperties typecastProperties;
 
     @Test
     void executesCompleteOneStepAiLifecycleOverHttp() {
@@ -84,8 +84,8 @@ class OneStepAiEndToEndIntegrationTest {
                 .uri("/api/ai/health")
                 .retrieve()
                 .body(AiHealthController.HealthResponse.class);
-        String expectedTts = elevenLabsProperties.isConfigured()
-                ? "elevenlabs:" + elevenLabsProperties.modelId()
+        String expectedTts = typecastProperties.isConfigured()
+                ? "typecast:" + typecastProperties.model()
                 : properties.ttsModel();
         assertThat(health).isNotNull();
         assertThat(health.status()).isEqualTo("UP");

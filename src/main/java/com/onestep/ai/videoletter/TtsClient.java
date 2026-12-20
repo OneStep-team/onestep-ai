@@ -5,7 +5,7 @@ import java.util.Optional;
 
 /**
  * 영상편지 음성 코칭 TTS 클라이언트 공통 인터페이스.
- * ElevenLabs(주) 및 OpenAI gpt-4o-mini-tts(폴백) 구현체가 공통으로 구현한다.
+ * Typecast(주) 및 OpenAI gpt-4o-mini-tts(폴백) 구현체가 공통으로 구현한다.
  */
 public interface TtsClient {
 

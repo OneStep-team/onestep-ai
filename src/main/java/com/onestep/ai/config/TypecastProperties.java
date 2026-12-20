@@ -3,48 +3,51 @@ package com.onestep.ai.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * ElevenLabs TTS(eleven_flash_v2_5) 설정.
+ * Typecast TTS(ssfm-v30) 설정.
  * API 키 원문은 절대 로그나 응답으로 노출하지 않는다.
  */
-@ConfigurationProperties(prefix = "ai.tts.elevenlabs")
-public record ElevenLabsProperties(
+@ConfigurationProperties(prefix = "ai.tts.typecast")
+public record TypecastProperties(
         String apiKey,
         String baseUrl,
-        String modelId,
-        String outputFormat,
+        String model,
+        String language,
+        String audioFormat,
         String defaultVoiceId,
         String minsuVoiceId,
         String jiyuVoiceId,
-        Double stability,
-        Double similarityBoost,
-        Double style,
-        Double speed,
+        Integer volume,
+        Integer audioPitch,
+        Double audioTempo,
         int timeoutSeconds
 ) {
-    public ElevenLabsProperties {
+    public TypecastProperties {
         apiKey = stripQuotes(apiKey);
         baseUrl = stripQuotes(baseUrl);
-        modelId = stripQuotes(modelId);
-        outputFormat = stripQuotes(outputFormat);
+        model = stripQuotes(model);
+        language = stripQuotes(language);
+        audioFormat = stripQuotes(audioFormat);
         defaultVoiceId = stripQuotes(defaultVoiceId);
         minsuVoiceId = stripQuotes(minsuVoiceId);
         jiyuVoiceId = stripQuotes(jiyuVoiceId);
 
         if (baseUrl == null || baseUrl.isBlank()) {
-            baseUrl = "https://api.elevenlabs.io/v1";
+            baseUrl = "https://api.typecast.ai";
         }
-        if (modelId == null || modelId.isBlank()) {
-            modelId = "eleven_flash_v2_5";
+        if (model == null || model.isBlank()) {
+            model = "ssfm-v30";
         }
-        if (outputFormat == null || outputFormat.isBlank()) {
-            outputFormat = "mp3_44100_128";
+        if (language == null || language.isBlank()) {
+            language = "kor";
         }
-        stability = clampOrDefault(stability, 0.0, 1.0, 0.5);
-        similarityBoost = clampOrDefault(similarityBoost, 0.0, 1.0, 0.75);
-        style = clampOrDefault(style, 0.0, 1.0, 0.0);
-        speed = clampOrDefault(speed, 0.7, 1.2, 0.95);
+        if (audioFormat == null || audioFormat.isBlank()) {
+            audioFormat = "mp3";
+        }
+        volume = clampIntOrDefault(volume, 0, 200, 100);
+        audioPitch = clampIntOrDefault(audioPitch, -12, 12, 0);
+        audioTempo = clampDoubleOrDefault(audioTempo, 0.5, 2.0, 0.95);
         if (timeoutSeconds <= 0) {
-            timeoutSeconds = 8;
+            timeoutSeconds = 10;
         }
     }
 
@@ -77,18 +80,18 @@ public record ElevenLabsProperties(
 
     @Override
     public String toString() {
-        return "ElevenLabsProperties["
+        return "TypecastProperties["
                 + "apiKeyConfigured=" + isApiKeyConfigured()
                 + ", baseUrl=" + baseUrl
-                + ", modelId=" + modelId
-                + ", outputFormat=" + outputFormat
+                + ", model=" + model
+                + ", language=" + language
+                + ", audioFormat=" + audioFormat
                 + ", defaultVoiceConfigured=" + isNonBlank(defaultVoiceId)
                 + ", minsuVoiceConfigured=" + isNonBlank(minsuVoiceId)
                 + ", jiyuVoiceConfigured=" + isNonBlank(jiyuVoiceId)
-                + ", stability=" + stability
-                + ", similarityBoost=" + similarityBoost
-                + ", style=" + style
-                + ", speed=" + speed
+                + ", volume=" + volume
+                + ", audioPitch=" + audioPitch
+                + ", audioTempo=" + audioTempo
                 + ", timeoutSeconds=" + timeoutSeconds
                 + "]";
     }
@@ -97,7 +100,14 @@ public record ElevenLabsProperties(
         return value != null && !value.isBlank();
     }
 
-    private static double clampOrDefault(Double value, double min, double max, double fallback) {
+    private static int clampIntOrDefault(Integer value, int min, int max, int fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private static double clampDoubleOrDefault(Double value, double min, double max, double fallback) {
         if (value == null || !Double.isFinite(value)) {
             return fallback;
         }
