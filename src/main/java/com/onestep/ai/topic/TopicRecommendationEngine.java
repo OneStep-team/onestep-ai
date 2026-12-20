@@ -2,6 +2,11 @@ package com.onestep.ai.topic;
 
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
+import com.onestep.ai.dialogue.CreateDraftRequest;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -14,14 +19,218 @@ import org.springframework.stereotype.Component;
 /**
  * 보호자 커스텀 주제 우선 학습 + 5감정 편향 방지를 위한 3중 스케줄러.
  * 1) 연속 동일 주제 출제 방지
- * 2) 최근 10세션 기준 커스텀 주제 비중 최대 40% 상한 (연속 2회 커스텀 시 기본 풀 선택)
+ * 2) 최근 10세션 기준 커스텀 주제 비중 최대 40% 상한 (연속 2회 커스텀 시 기본 풀/AI 새 주제 생성 선택)
  * 3) 최근 출제 빈도 감쇠 + 약한 감정/약한 목표 기술 가중치 보정
  */
 @Component
 public class TopicRecommendationEngine {
 
+    public record GeneratedTopicSeed(
+            EmotionType targetEmotion,
+            String targetSkill,
+            int difficulty
+    ) {
+    }
+
+    public record TopicSelectionResult(
+            boolean generateNewTopic,
+            TopicCandidate selectedCandidate,
+            GeneratedTopicSeed generationSeed
+    ) {
+    }
+
     private static final double CUSTOM_RATIO_CAP = 0.40;
     private static final int RECENT_WINDOW_SIZE = 10;
+
+    private static final Map<EmotionType, List<String>> DEFAULT_SKILLS_BY_EMOTION = Map.of(
+            EmotionType.HAPPY, List.of("감정 공감", "기쁨 나누기", "축하하기"),
+            EmotionType.SAD, List.of("위로하기", "공감 표현하기", "도움 제안하기"),
+            EmotionType.ANGRY, List.of("차례 지키기", "속상한 마음 표현하기", "감정 조절"),
+            EmotionType.SURPRISED, List.of("상황 살피기", "안부 묻기", "감정 표현하기"),
+            EmotionType.NEUTRAL, List.of("차분하게 인사하기", "기다리기", "부탁하기")
+    );
+
+    public TopicSelectionResult decideForDraft(
+            TopicCandidate fixedTopic,
+            boolean generateTopic,
+            List<TopicCandidate> candidates,
+            List<CreateDraftRequest.RecentTopicSummary> recentTopics,
+            PlaceCode placeCode,
+            ChildProfileContext profile
+    ) {
+        return decideForDraft(
+                fixedTopic, generateTopic, candidates, recentTopics, placeCode, profile, ThreadLocalRandom.current()
+        );
+    }
+
+    public TopicSelectionResult decideForDraft(
+            TopicCandidate fixedTopic,
+            boolean generateTopic,
+            List<TopicCandidate> candidates,
+            List<CreateDraftRequest.RecentTopicSummary> recentTopics,
+            PlaceCode placeCode,
+            ChildProfileContext profile,
+            RandomGenerator rng
+    ) {
+        if (fixedTopic != null) {
+            return new TopicSelectionResult(false, fixedTopic, null);
+        }
+        if (!generateTopic) {
+            TopicCandidate picked = recommend(null, candidates, placeCode, profile, rng);
+            return new TopicSelectionResult(false, picked, null);
+        }
+
+        PlaceCode resolvedPlace = placeCode != null ? placeCode : PlaceCode.PLAYGROUND;
+        List<TopicCandidate> placePool = filterByPlace(candidates, resolvedPlace);
+        List<TopicCandidate> allCustomPool = placePool.stream()
+                .filter(t -> !Boolean.TRUE.equals(t.isDefault()))
+                .toList();
+
+        List<CreateDraftRequest.RecentTopicSummary> safeRecentTopics = recentTopics == null
+                ? List.of()
+                : recentTopics.stream().filter(Objects::nonNull).limit(RECENT_WINDOW_SIZE).toList();
+        List<Long> recentWindow = extractRecentWindow(profile);
+
+        String lastTitle = safeRecentTopics.isEmpty() ? null : normalizeTitle(safeRecentTopics.get(0).title());
+        Long lastTopicId = recentWindow.isEmpty() ? null : recentWindow.get(0);
+
+        List<TopicCandidate> eligibleCustomPool = allCustomPool.stream()
+                .filter(t -> lastTopicId == null || !Objects.equals(t.topicId(), lastTopicId))
+                .filter(t -> lastTitle == null || !lastTitle.equals(normalizeTitle(t.title())))
+                .toList();
+
+        if (!eligibleCustomPool.isEmpty() && shouldPickCustomForGeneratedMode(allCustomPool, safeRecentTopics, recentWindow, rng)) {
+            TopicCandidate pickedCustom = weightedPick(eligibleCustomPool, recentWindow, profile, rng);
+            return new TopicSelectionResult(false, pickedCustom, null);
+        }
+
+        GeneratedTopicSeed seed = selectGenerationSeed(resolvedPlace, placePool, safeRecentTopics, profile, rng);
+        return new TopicSelectionResult(true, null, seed);
+    }
+
+    private boolean shouldPickCustomForGeneratedMode(
+            List<TopicCandidate> allCustomPool,
+            List<CreateDraftRequest.RecentTopicSummary> recentTopics,
+            List<Long> recentWindow,
+            RandomGenerator rng
+    ) {
+        Set<String> customTitles = allCustomPool.stream()
+                .map(t -> normalizeTitle(t.title()))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<Long> customIds = allCustomPool.stream()
+                .map(TopicCandidate::topicId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        if (!recentTopics.isEmpty()) {
+            long customCount = recentTopics.stream()
+                    .map(r -> normalizeTitle(r.title()))
+                    .filter(title -> title != null && customTitles.contains(title))
+                    .count();
+            double recentCustomRatio = (double) customCount / recentTopics.size();
+            boolean consecutiveTwoCustom = recentTopics.size() >= 2
+                    && isCustomTitle(recentTopics.get(0).title(), customTitles)
+                    && isCustomTitle(recentTopics.get(1).title(), customTitles);
+            if (consecutiveTwoCustom || recentCustomRatio >= CUSTOM_RATIO_CAP) {
+                return false;
+            }
+            double customProbability = Math.min(CUSTOM_RATIO_CAP, Math.max(0.10, CUSTOM_RATIO_CAP - recentCustomRatio * 0.5));
+            return rng.nextDouble() < customProbability;
+        }
+
+        if (recentWindow.isEmpty()) {
+            return rng.nextDouble() < CUSTOM_RATIO_CAP;
+        }
+        long customCount = recentWindow.stream().filter(customIds::contains).count();
+        double recentCustomRatio = (double) customCount / recentWindow.size();
+        boolean consecutiveTwoCustom = recentWindow.size() >= 2
+                && customIds.contains(recentWindow.get(0))
+                && customIds.contains(recentWindow.get(1));
+        if (consecutiveTwoCustom || recentCustomRatio >= CUSTOM_RATIO_CAP) {
+            return false;
+        }
+        double customProbability = Math.min(CUSTOM_RATIO_CAP, Math.max(0.10, CUSTOM_RATIO_CAP - recentCustomRatio * 0.5));
+        return rng.nextDouble() < customProbability;
+    }
+
+    public GeneratedTopicSeed selectGenerationSeed(
+            PlaceCode placeCode,
+            List<TopicCandidate> candidates,
+            List<CreateDraftRequest.RecentTopicSummary> recentTopics,
+            ChildProfileContext profile,
+            RandomGenerator rng
+    ) {
+        List<CreateDraftRequest.RecentTopicSummary> window = recentTopics == null
+                ? List.of()
+                : recentTopics.stream().filter(Objects::nonNull).limit(RECENT_WINDOW_SIZE).toList();
+
+        // 1) 감정 가중치: 최근 빈도 감쇠 + 직전 감정 반복 억제 + 약한 감정 1.5x
+        Map<EmotionType, Long> emotionCounts = new EnumMap<>(EmotionType.class);
+        for (CreateDraftRequest.RecentTopicSummary recent : window) {
+            if (recent.npcEmotion() != null) {
+                emotionCounts.merge(recent.npcEmotion(), 1L, Long::sum);
+            }
+        }
+        EmotionType lastEmotion = window.isEmpty() ? null : window.get(0).npcEmotion();
+        EmotionType weakestEmotion = profile != null ? profile.resolveWeakestEmotion() : null;
+
+        EmotionType[] emotions = EmotionType.values();
+        double[] emotionWeights = new double[emotions.length];
+        double emotionTotal = 0.0;
+        for (int i = 0; i < emotions.length; i++) {
+            EmotionType emotion = emotions[i];
+            long count = emotionCounts.getOrDefault(emotion, 0L);
+            double weight = 1.0 / (1.0 + count * 1.5);
+            if (lastEmotion == emotion) {
+                weight *= 0.25;
+            }
+            if (weakestEmotion == emotion) {
+                weight *= 1.5;
+            }
+            emotionWeights[i] = weight;
+            emotionTotal += weight;
+        }
+        EmotionType pickedEmotion = emotions[pickWeightedIndex(emotionWeights, emotionTotal, rng)];
+
+        // 2) 목표 기술 가중치: 후보 + 내장 풀 결합, 최근 빈도 감쇠 + 취약 기술 1.5x
+        LinkedHashSet<String> skillSet = new LinkedHashSet<>();
+        if (candidates != null) {
+            for (TopicCandidate c : candidates) {
+                if (c != null && c.npcEmotion() == pickedEmotion && c.targetSkill() != null && !c.targetSkill().isBlank()) {
+                    skillSet.add(c.targetSkill().trim());
+                }
+            }
+        }
+        skillSet.addAll(DEFAULT_SKILLS_BY_EMOTION.getOrDefault(pickedEmotion, List.of("감정 공감")));
+        List<String> skillPool = new ArrayList<>(skillSet);
+
+        Map<String, Long> skillCounts = new LinkedHashMap<>();
+        for (CreateDraftRequest.RecentTopicSummary recent : window) {
+            if (recent.targetSkill() != null && !recent.targetSkill().isBlank()) {
+                skillCounts.merge(recent.targetSkill().trim(), 1L, Long::sum);
+            }
+        }
+        String weakestSkill = (profile != null && profile.weakestTargetSkill() != null && !profile.weakestTargetSkill().isBlank())
+                ? profile.weakestTargetSkill().trim()
+                : null;
+
+        double[] skillWeights = new double[skillPool.size()];
+        double skillTotal = 0.0;
+        for (int i = 0; i < skillPool.size(); i++) {
+            String skill = skillPool.get(i);
+            long count = skillCounts.getOrDefault(skill, 0L);
+            double weight = 1.0 / (1.0 + count * 1.5);
+            if (weakestSkill != null && skill.contains(weakestSkill)) {
+                weight *= 1.5;
+            }
+            skillWeights[i] = weight;
+            skillTotal += weight;
+        }
+        String pickedSkill = skillPool.get(pickWeightedIndex(skillWeights, skillTotal, rng));
+        int difficulty = profile != null ? Math.clamp(profile.commLevel(), 1, 3) : 2;
+        return new GeneratedTopicSeed(pickedEmotion, pickedSkill, difficulty);
+    }
 
     public TopicCandidate recommend(
             TopicCandidate fixedTopic,
@@ -155,15 +364,31 @@ public class TopicRecommendationEngine {
             totalWeight += weight;
         }
 
+        return pool.get(pickWeightedIndex(weights, totalWeight, rng));
+    }
+
+    private static int pickWeightedIndex(double[] weights, double totalWeight, RandomGenerator rng) {
         double roll = rng.nextDouble() * totalWeight;
         double cumulative = 0.0;
-        for (int i = 0; i < pool.size(); i++) {
+        for (int i = 0; i < weights.length; i++) {
             cumulative += weights[i];
             if (roll <= cumulative) {
-                return pool.get(i);
+                return i;
             }
         }
-        return pool.get(pool.size() - 1);
+        return weights.length - 1;
+    }
+
+    private static boolean isCustomTitle(String rawTitle, Set<String> customTitles) {
+        String normalized = normalizeTitle(rawTitle);
+        return normalized != null && customTitles.contains(normalized);
+    }
+
+    private static String normalizeTitle(String title) {
+        if (title == null || title.isBlank()) {
+            return null;
+        }
+        return title.trim();
     }
 
     private static List<TopicCandidate> filterByPlace(List<TopicCandidate> candidates, PlaceCode placeCode) {

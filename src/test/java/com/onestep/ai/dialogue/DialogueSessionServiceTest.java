@@ -4,11 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.onestep.ai.client.AiResilientExecutor;
 import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.AlertCategory;
+import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.fallback.FallbackContentLoader;
@@ -195,5 +198,73 @@ class DialogueSessionServiceTest {
         NextTurnResponse nextResp = service.nextTurn(303L, new NextTurnRequest(1, 1, null));
         assertThat(nextResp.refinedApplied()).isFalse();
         assertThat(nextResp.nextTurn().npcLine()).isEqualTo("오늘 그네를 탔어. 왜 기쁠까?");
+    }
+
+    @Test
+    void generatesNewTopicAndDraftInSingleLlmCallAndHandlesMockAndFallback() {
+        ChatModel llm = mock(ChatModel.class);
+        org.mockito.ArgumentCaptor<ChatMessage[]> msgCaptor = org.mockito.ArgumentCaptor.forClass(ChatMessage[].class);
+        when(llm.chat(msgCaptor.capture()))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("""
+                        {
+                          "topic": {
+                            "title": "딸기빵 마지막 하나",
+                            "situation": "빵집에서 먹고 싶던 딸기빵이 딱 하나 남아서 기분이 좋아진 날.",
+                            "targetSkill": "기쁨 나누기"
+                          },
+                          "turns": [
+                            {"line":"안녕! 나 지금 기분이 어때 보여?","hint":"입꼬리를 봐!","ok":{"t":"기뻐 보여","e":"😄","r":"맞아!"},"no":{"t":"슬퍼 보여","e":"😢","r":"아니야~"}},
+                            {"line":"딸기빵이 하나 남아서 샀어. 왜 기쁠까?","hint":"딸기빵!","ok":{"t":"딸기빵을 사서","e":"🍓","r":"응!"},"no":{"t":"비가 와서","e":"🌧️","r":"아니야~"}},
+                            {"line":"신난 나한테 어떤 말을 해줄래?","hint":"축하하자!","ok":{"t":"정말 좋겠다","e":"💛","r":"고마워!"},"no":{"t":"집에 갈래","e":"🏠","r":"같이 얘기하자"}}
+                          ],
+                          "closingLine":"영상편지로 웃으며 인사해 볼까?"
+                        }
+                        """)).build());
+
+        SessionDraftCache cache = new SessionDraftCache();
+        DialogueSessionService liveService = createService(false, "dummy-key", llm, cache);
+        CreateDraftResponse generated = liveService.createDraft(new CreateDraftRequest(
+                404L, PlaceCode.BAKERY, "지유", null, null, List.of(),
+                new ChildProfileContext(1L, "하늘", 8, 2, "딸기", null, null, List.of(), List.of(), "SUNNY", 21.0),
+                List.of(), null, true,
+                List.of(new CreateDraftRequest.RecentTopicSummary("모래성이 무너진 날", EmotionType.SAD, "위로하기"))
+        ));
+
+        verify(llm, times(1)).chat(any(ChatMessage[].class));
+        assertThat(generated.selectedTopicId()).isNull();
+        assertThat(generated.topicTitle()).isEqualTo("딸기빵 마지막 하나");
+        assertThat(generated.topicSituation()).contains("딸기빵");
+        assertThat(generated.targetSkill()).isEqualTo("기쁨 나누기");
+        assertThat(generated.isFallback()).isFalse();
+        assertThat(cache.get(404L).orElseThrow().selectedTopic().title()).isEqualTo("딸기빵 마지막 하나");
+        String userPromptSent = msgCaptor.getValue()[1].toString();
+        assertThat(userPromptSent).contains("모래성이 무너진 날");
+
+        // Mock 모드: topicId null, title/situation 생성
+        DialogueSessionService mockService = createService(true, "", mock(ChatModel.class), new SessionDraftCache());
+        CreateDraftResponse mockGenerated = mockService.createDraft(new CreateDraftRequest(
+                405L, PlaceCode.PLAYGROUND, "민수", null, null, List.of(),
+                new ChildProfileContext(1L, "하늘", 8, 2, "그네", null, null, List.of(), List.of(), "SUNNY", 20.0),
+                List.of(), null, true, List.of()
+        ));
+        assertThat(mockGenerated.selectedTopicId()).isNull();
+        assertThat(mockGenerated.topicTitle()).isNotBlank();
+        assertThat(mockGenerated.topicSituation()).isNotBlank();
+        assertThat(mockGenerated.isFallback()).isFalse();
+
+        // LLM 깨진 응답 -> fallback=true, selectedTopicId=null
+        ChatModel brokenLlm = mock(ChatModel.class);
+        when(brokenLlm.chat(any(ChatMessage[].class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("BROKEN")).build());
+        DialogueSessionService fallbackService = createService(false, "dummy-key", brokenLlm, new SessionDraftCache());
+        CreateDraftResponse fb = fallbackService.createDraft(new CreateDraftRequest(
+                406L, PlaceCode.BAKERY, "지유", null, null, List.of(),
+                new ChildProfileContext(1L, "하늘", 8, 2, "케이크", null, null, List.of(), List.of(), "SUNNY", 20.0),
+                List.of(), null, true, List.of()
+        ));
+        assertThat(fb.isFallback()).isTrue();
+        assertThat(fb.selectedTopicId()).isNull();
+        assertThat(fb.topicTitle()).isNotBlank();
+        assertThat(fb.topicSituation()).isNotBlank();
     }
 }

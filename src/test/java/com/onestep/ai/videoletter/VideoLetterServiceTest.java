@@ -100,6 +100,8 @@ class VideoLetterServiceTest {
         WhisperSttClient sttClient = mock(WhisperSttClient.class);
         TtsClient ttsClient = mock(TtsClient.class);
         when(ttsClient.voiceKeyFor(any())).thenReturn("default");
+        when(ttsClient.synthesizeFriendlyFeedback(anyString(), any(), any()))
+                .thenReturn(Optional.of("MOCK_GUIDE_MP3".getBytes(StandardCharsets.UTF_8)));
         TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
 
         VideoLetterEvaluateResponse noResp = bundle.service().evaluate(new VideoLetterEvaluateRequest(
@@ -116,7 +118,12 @@ class VideoLetterServiceTest {
         assertThat(noResp.modelAnswerExpressionGuide()).isNotBlank();
         assertThat(noResp.modelAnswerSpeech()).isNotBlank();
         assertThat(noResp.npcReaction()).isNotBlank();
-        verifyNoInteractions(evalModel, ttsClient);
+        assertThat(noResp.feedbackAudioBase64()).isNotBlank();
+        assertThat(noResp.feedbackAudios()).hasSize(1);
+        assertThat(noResp.feedbackAudios().get(0).kind()).isEqualTo("EXCEPTION_NO_RESPONSE");
+        assertThat(noResp.feedbackAudios().get(0).text()).isEqualTo(noResp.npcReaction());
+        assertThat(noResp.feedbackAudios().get(0).audioBase64()).isNotBlank();
+        verifyNoInteractions(evalModel);
 
         VideoLetterEvaluateResponse noFace = bundle.service().evaluate(new VideoLetterEvaluateRequest(
                 10L, 1, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
@@ -130,21 +137,28 @@ class VideoLetterServiceTest {
         assertThat(noFace.isSpeechOk()).isNull();
         assertThat(noFace.showModelAnswer()).isFalse();
         assertThat(noFace.totalWrongCount()).isEqualTo(0);
-        verifyNoInteractions(evalModel, ttsClient);
+        assertThat(noFace.feedbackAudioBase64()).isNotBlank();
+        assertThat(noFace.feedbackAudios()).hasSize(1);
+        assertThat(noFace.feedbackAudios().get(0).kind()).isEqualTo("EXCEPTION_NO_FACE");
+        assertThat(noFace.feedbackAudios().get(0).text()).isEqualTo(noFace.npcReaction());
+        verifyNoInteractions(evalModel);
 
+        // 같은 attemptNo 재시도(1 -> 2(NO_RESPONSE) -> 2(NO_FACE))도 덮어쓰지 않고 전부 누적
         VideoLetterEvaluateResponse noFaceAttempt2 = bundle.service().evaluate(new VideoLetterEvaluateRequest(
                 10L, 2, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
                 "생일 케이크 사는 날", "지유 생일", "감정 공감",
                 null, 0.0, 0.0, false, ExpressionCue.FACE_NOT_VISIBLE, ExceptionType.NO_FACE,
                 null, null, null, null, true
         ), null);
-
         assertThat(noFaceAttempt2.failureReason()).isEqualTo(VideoLetterFailureReason.NO_FACE);
         assertThat(noFaceAttempt2.showModelAnswer()).isFalse();
         assertThat(noFaceAttempt2.modelAnswerSpeech()).isNull();
         assertThat(noFaceAttempt2.modelAnswerExpressionGuide()).isNull();
         assertThat(noFaceAttempt2.totalWrongCount()).isEqualTo(0);
+        assertThat(noFaceAttempt2.attemptLogs()).hasSize(3);
 
+        // SAFETY_BLOCKED에서는 evalModel/ttsClient 추가 호출 없음
+        int ttsCallsBeforeSafety = org.mockito.Mockito.mockingDetails(ttsClient).getInvocations().size();
         VideoLetterEvaluateResponse blocked = bundle.service().evaluate(new VideoLetterEvaluateRequest(
                 10L, 1, false, "지유", PlaceCode.BAKERY, 1, EmotionType.HAPPY,
                 "생일 케이크 사는 날", "지유 생일", "감정 공감",
@@ -156,7 +170,33 @@ class VideoLetterServiceTest {
         assertThat(blocked.failureReason()).isEqualTo(VideoLetterFailureReason.SAFETY_BLOCKED);
         assertThat(blocked.alertCategory()).isEqualTo(AlertCategory.SELF_HARM);
         assertThat(blocked.totalWrongCount()).isEqualTo(1);
-        verifyNoInteractions(evalModel, ttsClient);
+        assertThat(blocked.feedbackAudios()).isEmpty();
+        verifyNoInteractions(evalModel);
+        assertThat(org.mockito.Mockito.mockingDetails(ttsClient).getInvocations().size()).isEqualTo(ttsCallsBeforeSafety);
+
+        // 동일 attemptNo 누적 확인: 1(오답) -> 2(NO_RESPONSE) -> 2(오답)
+        VideoLetterEvaluateResponse wrong1 = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                11L, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.NEUTRAL, 0.7, 70.0, false, ExpressionCue.RAISE_MOUTH_CORNERS, null,
+                "생일 축하해!", null, null, null, false
+        ), null);
+        assertThat(wrong1.totalWrongCount()).isEqualTo(1);
+        VideoLetterEvaluateResponse midNoResp = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                11L, 2, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.8, 75.0, true, ExpressionCue.NONE, ExceptionType.NO_RESPONSE,
+                null, null, null, null, false
+        ), null);
+        assertThat(midNoResp.totalWrongCount()).isEqualTo(1);
+        VideoLetterEvaluateResponse retry2 = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                11L, 2, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.NEUTRAL, 0.7, 70.0, false, ExpressionCue.RAISE_MOUTH_CORNERS, null,
+                "생일 축하해!", null, null, null, false
+        ), null);
+        assertThat(retry2.totalWrongCount()).isEqualTo(2);
+        assertThat(retry2.attemptLogs()).hasSize(3);
     }
 
     @Test

@@ -641,3 +641,7 @@ CREATE TABLE child_learning_profiles (
 - **끊김 없는 연속 영상통화 모드 (`mediapipe-client/`)**:
   - `voiceActivityDetector.js`: `resetForNextTurn()` 추가로 보정된 주변 소음 임계치를 유지한 채 2·3차 시도를 대기 없이 즉시 `LISTENING`으로 재개 (`listenStartMs` 첫 샘플 재초기화로 `NO_RESPONSE` 정상 감지 보장).
   - `useVideoLetterAi.js`: `continuous = true` 기본값 적용. `SPEECH_ENDED` 시 카메라/`RAF`/MediaPipe `onFrame`/`AudioContext`를 유지하고 현재 턴 `MediaRecorder`만 회수해 평가·피드백 재생 중에도 화면이 끊기지 않음(`turnBusy`로 에코 차단). 콜백이 `{ finished: true }`를 반환하거나 `stopCall()` 호출 시에만 종료, 그 외에는 새 `MediaRecorder`로 자동 다음 시도 진행. `onTurnStateChange` 상태 콜백 및 `stopCall`/`setNpcSpeaking`/`isRunning`/`getTurnState` 노출.
+- **BE 전달사항(12/20) 반영 — AI 주제 동시 생성(안 A), 예외 안내 음성, README 종료 조건**:
+  - `POST /api/ai/dialogue/sessions/draft`: `generateTopic`, `recentTopics`(최대 10건) 수신 및 `topicSituation` 반환 지원. `TopicRecommendationEngine.decideForDraft`로 보호자 커스텀 40%·연속 2회 방지 가중치를 유지하고, 기본 풀 차례일 때 약한 감정·최근 빈도 감쇠 시드로 **1회 LLM 호출**하여 주제(`selectedTopicId=null`, `title`, `situation`, `targetSkill`) + 4턴 대화를 동시 생성.
+  - 영상편지 `NO_FACE`/`NO_RESPONSE`: `CoachingAudioCache.getExceptionGuideClip` 전역 캐시로 `npcReaction`과 일치하는 안내 음성을 `feedbackAudios`·`feedbackAudioBase64`에 포함 (`VideoLetterSessionTracker` 누적 방식 유지, 동일 `attemptNo` 덮어쓰기 없음).
+  - `mediapipe-client/README.md`: 종료 조건 예시를 `return { finished: Boolean(evalResult.finished) };`로 수정.

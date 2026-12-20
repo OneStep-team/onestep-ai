@@ -54,8 +54,8 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
        if (evalResult.feedbackAudios?.length) {
          await ai.playFeedbackAudioSequence(evalResult.feedbackAudios, 0.45);
        }
-       // { finished: true } 반환 시 통화 종료, false면 버튼 조작 없이 즉시 다음 시도 대기
-       return { finished: Boolean(evalResult.isSuccess || evalResult.attemptNo >= 3) };
+       // Spring의 attemptNo는 무응답·얼굴 미인식을 포함한 전체 순번이므로 attemptNo >= 3으로 판단하지 않고 evalResult.finished를 사용
+       return { finished: Boolean(evalResult.finished) };
      },
      onNoResponse: async (metrics) => { /* NO_RESPONSE 안내 처리 (재생 중 에코 차단) */ }
    });

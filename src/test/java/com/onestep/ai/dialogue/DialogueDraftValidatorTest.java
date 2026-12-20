@@ -185,4 +185,62 @@ class DialogueDraftValidatorTest {
         assertThat(validator.parseAndValidate(longChoiceJson, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 3))
                 .isPresent();
     }
+
+    @Test
+    void validatesGeneratedTopicAndCompactDraftTogetherAndRejectsMissingTopicFields() {
+        String combinedJson = """
+                {
+                  "topic": {
+                    "title": "비 오는 날 우산 나누기",
+                    "situation": "갑자기 비가 내려서 우산이 없는 친구에게 같이 쓰자고 말한 따뜻한 날.",
+                    "targetSkill": "도움 제안하기"
+                  },
+                  "turns": [
+                    {
+                      "line": "하늘아! 나 지금 얼굴이 어때 보여?",
+                      "hint": "내 입꼬리를 잘 봐줘!",
+                      "ok": {"t": "기뻐 보여", "e": "😄", "r": "맞아, 마음이 따뜻해져서 기뻐!"},
+                      "no": {"t": "화나 보여", "e": "😠", "r": "지금은 화난 게 아니야~"}
+                    },
+                    {
+                      "line": "비 오는 날 우산을 같이 썼어. 왜 기쁠까?",
+                      "hint": "친구가 우산을 나눠 줬어.",
+                      "ok": {"t": "우산을 나눠 써서", "e": "☂️", "r": "응! 친구 덕분에 비를 안 맞았어."},
+                      "no": {"t": "배가 고파서", "e": "🍚", "r": "배고픈 건 아니야~"}
+                    },
+                    {
+                      "line": "이런 친구에게 어떤 말을 해줄래?",
+                      "hint": "고마운 마음을 말해 보자.",
+                      "ok": {"t": "나눠 줘서 고마워", "e": "💛", "r": "고마워! 들으니까 정말 기분 좋다!"},
+                      "no": {"t": "그냥 갈래", "e": "🏠", "r": "조금만 더 같이 이야기하자!"}
+                    }
+                  ],
+                  "closingLine": "이제 화면에서 웃는 표정으로 인사해 볼까?"
+                }
+                """;
+
+        Optional<DialogueDraftValidator.GeneratedDraftPayload> parsed =
+                validator.parseAndValidateWithGeneratedTopic(
+                        combinedJson, PlaceCode.PLAYGROUND, EmotionType.HAPPY, "감정 공감", 2
+                );
+        assertThat(parsed).isPresent();
+        assertThat(parsed.get().generatedTopic().topicId()).isNull();
+        assertThat(parsed.get().generatedTopic().title()).isEqualTo("비 오는 날 우산 나누기");
+        assertThat(parsed.get().generatedTopic().situation()).contains("우산");
+        assertThat(parsed.get().generatedTopic().targetSkill()).isEqualTo("도움 제안하기");
+        assertThat(parsed.get().generatedTopic().npcEmotion()).isEqualTo(EmotionType.HAPPY);
+        assertThat(parsed.get().draft().turns()).hasSize(4);
+
+        String missingTitle = combinedJson.replace("비 오는 날 우산 나누기", "   ");
+        assertThat(validator.parseAndValidateWithGeneratedTopic(
+                missingTitle, PlaceCode.PLAYGROUND, EmotionType.HAPPY, "감정 공감", 2
+        )).isEmpty();
+
+        String missingSituation = combinedJson.replace(
+                "갑자기 비가 내려서 우산이 없는 친구에게 같이 쓰자고 말한 따뜻한 날.", ""
+        );
+        assertThat(validator.parseAndValidateWithGeneratedTopic(
+                missingSituation, PlaceCode.PLAYGROUND, EmotionType.HAPPY, "감정 공감", 2
+        )).isEmpty();
+    }
 }

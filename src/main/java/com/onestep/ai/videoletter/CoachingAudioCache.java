@@ -119,6 +119,19 @@ public class CoachingAudioCache {
         );
     }
 
+    /**
+     * F1329: NO_FACE / NO_RESPONSE 예외 안내 문구를 NPC 보이스별 전역 캐시로 합성해 반환한다.
+     */
+    public FeedbackAudioClip getExceptionGuideClip(
+            String cacheKey,
+            String kind,
+            String text,
+            boolean includeTts,
+            String npcName
+    ) {
+        return getOrSynthesizeGlobal(kind, cacheKey, text, includeTts, npcName, EmotionType.NEUTRAL);
+    }
+
     public static String speechRetryNudgeText(EmotionType emotion) {
         if (emotion == null) {
             return "지금은 차분하게 이야기하는 상황이야! 네 마음을 천천히 말해 볼까?";

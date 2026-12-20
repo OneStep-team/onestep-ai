@@ -96,11 +96,13 @@ public class VideoLetterService {
         // 1) NO_FACE / NO_RESPONSE 예외 선처리 (F1329) — ERD v5 규약에 맞춰 미판정 항목은 null 유지
         if (req.exceptionType() == ExceptionType.NO_FACE) {
             return buildAndRecordExceptionResponse(
-                    req, topicTitle, scenario.modelAnswerSpeech(),
+                    req, scenario, topicTitle, scenario.modelAnswerSpeech(),
                     clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
                     ExceptionType.NO_FACE, VideoLetterFailureReason.NO_FACE, null,
                     "얼굴이 화면에 잘 안 보여! 화면 가운데로 조금만 와서 다시 해 볼까?",
                     ExpressionCue.FACE_NOT_VISIBLE.koreanHint(),
+                    "EXCEPTION_NO_FACE",
+                    "EXCEPTION_NO_FACE",
                     startNanos
             );
         }
@@ -108,16 +110,19 @@ public class VideoLetterService {
             Boolean noRespExprOk = (req.detectedEmotion() != null || req.isExpressionOk() != null)
                     ? resolveExpressionOk(req)
                     : null;
-            String noRespMsg = Boolean.TRUE.equals(req.lowVolumeDetected())
+            boolean lowVol = Boolean.TRUE.equals(req.lowVolumeDetected());
+            String noRespMsg = lowVol
                     ? "목소리가 조금 작아서 잘 안 들렸어. 조금만 더 크게 말해 줄래?"
                     : "아직 목소리가 들리지 않았어. 편하게 한 문장만 말해 줄래?";
             return buildAndRecordExceptionResponse(
-                    req, topicTitle, scenario.modelAnswerSpeech(),
+                    req, scenario, topicTitle, scenario.modelAnswerSpeech(),
                     clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
                     ExceptionType.NO_RESPONSE, VideoLetterFailureReason.NO_RESPONSE,
                     noRespExprOk,
                     noRespMsg,
                     null,
+                    lowVol ? "EXCEPTION_NO_RESPONSE_LOW_VOLUME" : "EXCEPTION_NO_RESPONSE_SILENT",
+                    "EXCEPTION_NO_RESPONSE",
                     startNanos
             );
         }
@@ -134,16 +139,19 @@ public class VideoLetterService {
             Boolean emptySpeechExprOk = (req.detectedEmotion() != null || req.isExpressionOk() != null)
                     ? resolveExpressionOk(req)
                     : null;
-            String emptyMsg = Boolean.TRUE.equals(req.lowVolumeDetected())
+            boolean lowVol = Boolean.TRUE.equals(req.lowVolumeDetected());
+            String emptyMsg = lowVol
                     ? "목소리가 조금 작아서 잘 안 들렸어. 조금만 더 크게 말해 줄래?"
                     : "목소리가 작아서 잘 안 들렸어. 조금 더 가까이에서 말해 줄래?";
             return buildAndRecordExceptionResponse(
-                    req, topicTitle, scenario.modelAnswerSpeech(),
+                    req, scenario, topicTitle, scenario.modelAnswerSpeech(),
                     clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
                     ExceptionType.NO_RESPONSE, VideoLetterFailureReason.NO_RESPONSE,
                     emptySpeechExprOk,
                     emptyMsg,
                     null,
+                    lowVol ? "EXCEPTION_NO_RESPONSE_LOW_VOLUME" : "EXCEPTION_NO_RESPONSE_STT_BLANK",
+                    "EXCEPTION_NO_RESPONSE",
                     startNanos
             );
         }
@@ -349,6 +357,7 @@ public class VideoLetterService {
 
     private VideoLetterEvaluateResponse buildAndRecordExceptionResponse(
             VideoLetterEvaluateRequest req,
+            CoachingAudioCache.ScenarioAudioBundle scenario,
             String topicTitle,
             String modelSpeech,
             Double clampedConfidence,
@@ -361,6 +370,8 @@ public class VideoLetterService {
             Boolean expressionOk,
             String npcReaction,
             String coachingText,
+            String exceptionAudioKey,
+            String exceptionAudioKind,
             long startNanos
     ) {
         VideoLetterAttemptRecord record = new VideoLetterAttemptRecord(
@@ -374,13 +385,27 @@ public class VideoLetterService {
         VideoLetterSessionTracker.SessionAttemptSummary summary =
                 sessionTracker.recordAttempt(req.sessionId(), record);
 
+        FeedbackAudioClip guideClip = coachingAudioCache.getExceptionGuideClip(
+                exceptionAudioKey,
+                exceptionAudioKind,
+                npcReaction,
+                Boolean.TRUE.equals(req.includeTtsAudio()),
+                scenario.npcName()
+        );
+        String primaryAudioBase64 = (guideClip.audioBase64() != null && !guideClip.audioBase64().isBlank())
+                ? guideClip.audioBase64()
+                : null;
+
         boolean showModel = (exceptionType == ExceptionType.NO_RESPONSE);
         return new VideoLetterEvaluateResponse(
                 req.attemptNo(), req.isGuided(), req.targetEmotion(), req.detectedEmotion(),
                 clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact,
                 req.speechText(), expressionOk, null, false,
                 failureReason, exceptionType, false, null, null, npcReaction, coachingText,
-                null, null, List.of(), false, showModel,
+                primaryAudioBase64,
+                primaryAudioBase64 != null ? "audio/mpeg" : null,
+                List.of(guideClip),
+                false, showModel,
                 showModel ? ExpressionCue.defaultForEmotion(req.targetEmotion()).koreanHint() : null,
                 showModel ? modelSpeech : null,
                 "EXCEPTION",

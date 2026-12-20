@@ -107,44 +107,83 @@ public class DialogueSessionService {
         String npcName = resolveNpcName(req.npcName(), placeCode);
         ChildProfileContext profile = req.childProfile();
 
-        TopicCandidate selectedTopic = recommendationEngine.recommend(
+        TopicRecommendationEngine.TopicSelectionResult selection = recommendationEngine.decideForDraft(
                 req.topic(),
+                req.shouldAttemptTopicGeneration(),
                 req.candidateTopics(),
+                req.recentTopics(),
                 placeCode,
                 profile
         );
 
-        List<RagDocumentInput> ragDocs = ragSelector.selectTopDocuments(
-                req.ragDocuments(),
-                placeCode,
-                selectedTopic.targetSkill(),
-                selectedTopic.npcEmotion(),
-                3
-        );
-        String ragContext = ragSelector.formatForPrompt(ragDocs);
-
+        TopicCandidate selectedTopic;
+        List<RagDocumentInput> ragDocs;
         SessionDialogueDraft draft;
         boolean isFallback;
         long elapsedMs;
 
-        if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
-            long start = System.nanoTime();
-            draft = buildMockDraft(placeCode, npcName, selectedTopic, profile);
-            isFallback = false;
-            elapsedMs = Math.max(0L, (System.nanoTime() - start) / 1_000_000L);
+        if (!selection.generateNewTopic()) {
+            selectedTopic = selection.selectedCandidate();
+            ragDocs = ragSelector.selectTopDocuments(
+                    req.ragDocuments(),
+                    placeCode,
+                    selectedTopic.targetSkill(),
+                    selectedTopic.npcEmotion(),
+                    3
+            );
+            String ragContext = ragSelector.formatForPrompt(ragDocs);
+
+            if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
+                long start = System.nanoTime();
+                draft = buildMockDraft(placeCode, npcName, selectedTopic, profile);
+                isFallback = false;
+                elapsedMs = Math.max(0L, (System.nanoTime() - start) / 1_000_000L);
+            } else {
+                String systemPrompt = promptBuilder.buildDraftSystemPrompt();
+                String userPrompt = promptBuilder.buildDraftUserPrompt(
+                        placeCode, npcName, req.npcPersonality(), selectedTopic, profile, ragContext
+                );
+                AiExecutionResult<SessionDialogueDraft> execResult = resilientExecutor.execute(
+                        () -> callAndValidateDraft(systemPrompt, userPrompt, placeCode, selectedTopic.npcEmotion(), profile.commLevel()),
+                        Objects::nonNull,
+                        () -> fallbackContentLoader.load(placeCode, req.dbDefaultContentJson(), profile.commLevel())
+                );
+                draft = execResult.data();
+                isFallback = execResult.fallback();
+                elapsedMs = execResult.elapsedMs();
+            }
         } else {
-            String systemPrompt = promptBuilder.buildDraftSystemPrompt();
-            String userPrompt = promptBuilder.buildDraftUserPrompt(
-                    placeCode, npcName, req.npcPersonality(), selectedTopic, profile, ragContext
+            TopicRecommendationEngine.GeneratedTopicSeed seed = selection.generationSeed();
+            ragDocs = ragSelector.selectTopDocuments(
+                    req.ragDocuments(),
+                    placeCode,
+                    seed.targetSkill(),
+                    seed.targetEmotion(),
+                    3
             );
-            AiExecutionResult<SessionDialogueDraft> execResult = resilientExecutor.execute(
-                    () -> callAndValidateDraft(systemPrompt, userPrompt, placeCode, selectedTopic.npcEmotion(), profile.commLevel()),
-                    Objects::nonNull,
-                    () -> fallbackContentLoader.load(placeCode, req.dbDefaultContentJson(), profile.commLevel())
-            );
-            draft = execResult.data();
-            isFallback = execResult.fallback();
-            elapsedMs = execResult.elapsedMs();
+            String ragContext = ragSelector.formatForPrompt(ragDocs);
+
+            if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
+                long start = System.nanoTime();
+                selectedTopic = buildMockGeneratedTopic(placeCode, profile, seed);
+                draft = buildMockDraft(placeCode, npcName, selectedTopic, profile);
+                isFallback = false;
+                elapsedMs = Math.max(0L, (System.nanoTime() - start) / 1_000_000L);
+            } else {
+                String systemPrompt = promptBuilder.buildTopicAndDraftSystemPrompt();
+                String userPrompt = promptBuilder.buildTopicAndDraftUserPrompt(
+                        placeCode, npcName, req.npcPersonality(), seed, req.recentTopics(), profile, ragContext
+                );
+                AiExecutionResult<DialogueDraftValidator.GeneratedDraftPayload> execResult = resilientExecutor.execute(
+                        () -> callAndValidateTopicAndDraft(systemPrompt, userPrompt, placeCode, seed, profile.commLevel()),
+                        Objects::nonNull,
+                        () -> buildGeneratedFallbackPayload(placeCode, req.dbDefaultContentJson(), profile.commLevel())
+                );
+                selectedTopic = execResult.data().generatedTopic();
+                draft = execResult.data().draft();
+                isFallback = execResult.fallback();
+                elapsedMs = execResult.elapsedMs();
+            }
         }
 
         sessionDraftCache.put(
@@ -162,6 +201,7 @@ public class DialogueSessionService {
                 resolvedSessionId,
                 selectedTopic.topicId(),
                 selectedTopic.title(),
+                selectedTopic.situation(),
                 selectedTopic.npcEmotion(),
                 selectedTopic.targetSkill(),
                 draft.turns().get(0),
@@ -274,6 +314,74 @@ public class DialogueSessionService {
 
     public void clearDraft(Long sessionId) {
         sessionDraftCache.evict(sessionId);
+    }
+
+    private DialogueDraftValidator.GeneratedDraftPayload callAndValidateTopicAndDraft(
+            String systemPrompt,
+            String userPrompt,
+            PlaceCode placeCode,
+            TopicRecommendationEngine.GeneratedTopicSeed seed,
+            int commLevel
+    ) {
+        String raw = chatDialogueModel
+                .chat(SystemMessage.from(systemPrompt), UserMessage.from(userPrompt))
+                .aiMessage()
+                .text();
+        return draftValidator.parseAndValidateWithGeneratedTopic(
+                        raw, placeCode, seed.targetEmotion(), seed.targetSkill(), commLevel
+                )
+                .orElseThrow(() -> new IllegalStateException("AI 주제+4턴 Draft JSON 검증 실패"));
+    }
+
+    private DialogueDraftValidator.GeneratedDraftPayload buildGeneratedFallbackPayload(
+            PlaceCode placeCode,
+            String dbDefaultContentJson,
+            int commLevel
+    ) {
+        SessionDialogueDraft fallbackDraft = fallbackContentLoader.load(placeCode, dbDefaultContentJson, commLevel);
+        TopicCandidate base = TopicRecommendationEngine.builtinDefault(placeCode);
+        TopicCandidate topicWithoutId = new TopicCandidate(
+                null,
+                placeCode,
+                base.title(),
+                fallbackDraft.topicEmotion(),
+                base.situation(),
+                base.targetSkill(),
+                Math.clamp(commLevel, 1, 3),
+                true
+        );
+        return new DialogueDraftValidator.GeneratedDraftPayload(topicWithoutId, fallbackDraft);
+    }
+
+    private static TopicCandidate buildMockGeneratedTopic(
+            PlaceCode placeCode,
+            ChildProfileContext profile,
+            TopicRecommendationEngine.GeneratedTopicSeed seed
+    ) {
+        String placeLabel = placeCode == PlaceCode.BAKERY ? "빵집" : "놀이터";
+        String interest = (profile.interests() != null && !profile.interests().isBlank())
+                ? profile.interests().trim()
+                : "놀이";
+        String weatherLabel = (profile.weatherType() != null && !profile.weatherType().isBlank())
+                ? profile.weatherType().trim()
+                : "맑은";
+        EmotionType emotion = seed.targetEmotion();
+        String title = placeLabel + "에서 " + interest + " " + emotion.koreanAdjective() + " 날";
+        if (title.length() > 100) {
+            title = title.substring(0, 100);
+        }
+        String situation = weatherLabel + " 날 " + placeLabel + "에서 " + interest
+                + " 이야기를 나누다가 " + emotion.koreanAdjective() + " 기분이 들었던 상황";
+        return new TopicCandidate(
+                null,
+                placeCode,
+                title,
+                emotion,
+                situation,
+                seed.targetSkill(),
+                seed.difficulty(),
+                false
+        );
     }
 
     private SessionDialogueDraft callAndValidateDraft(

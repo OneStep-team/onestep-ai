@@ -9,6 +9,7 @@ import com.onestep.ai.common.model.TurnRole;
 import com.onestep.ai.fallback.DialogueChoice;
 import com.onestep.ai.fallback.DialogueTurn;
 import com.onestep.ai.fallback.SessionDialogueDraft;
+import com.onestep.ai.topic.TopicCandidate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +37,59 @@ public class DialogueDraftValidator {
     public DialogueDraftValidator(ChildSafeJsonOutputGuardrail outputGuardrail, JsonMapper jsonMapper) {
         this.outputGuardrail = outputGuardrail;
         this.jsonMapper = jsonMapper;
+    }
+
+    public record GeneratedDraftPayload(
+            TopicCandidate generatedTopic,
+            SessionDialogueDraft draft
+    ) {
+    }
+
+    public Optional<GeneratedDraftPayload> parseAndValidateWithGeneratedTopic(
+            String rawJson,
+            PlaceCode expectedPlace,
+            EmotionType expectedEmotion,
+            String fallbackSkill,
+            int commLevel
+    ) {
+        Optional<SessionDialogueDraft> draftOpt = parseAndValidate(rawJson, expectedPlace, expectedEmotion, commLevel);
+        if (draftOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawJson);
+            JsonNode root = jsonMapper.readTree(cleaned);
+            JsonNode topicNode = root.path("topic");
+            String title = topicNode.path("title").asString("").trim();
+            String situation = topicNode.path("situation").asString("").trim();
+            String targetSkill = topicNode.path("targetSkill").asString("").trim();
+
+            if (title.isEmpty() || title.length() > 100 || situation.isEmpty()) {
+                log.warn("[DialogueValidator] 생성 topic 필드 위반(titleLen={}, situationEmpty={})",
+                        title.length(), situation.isEmpty());
+                return Optional.empty();
+            }
+            if (targetSkill.isEmpty()) {
+                targetSkill = (fallbackSkill != null && !fallbackSkill.isBlank()) ? fallbackSkill.trim() : "감정 공감";
+            }
+            if (targetSkill.length() > 100) {
+                targetSkill = targetSkill.substring(0, 100);
+            }
+            TopicCandidate generated = new TopicCandidate(
+                    null,
+                    expectedPlace,
+                    title,
+                    draftOpt.get().topicEmotion(),
+                    situation,
+                    targetSkill,
+                    Math.clamp(commLevel, 1, 3),
+                    false
+            );
+            return Optional.of(new GeneratedDraftPayload(generated, draftOpt.get()));
+        } catch (Exception ex) {
+            log.warn("[DialogueValidator] 생성 topic 역직렬화 실패: {}", ex.getMessage());
+            return Optional.empty();
+        }
     }
 
     public Optional<SessionDialogueDraft> parseAndValidate(

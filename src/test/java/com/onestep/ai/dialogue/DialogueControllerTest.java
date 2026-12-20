@@ -104,5 +104,34 @@ class DialogueControllerTest {
                 .retrieve()
                 .toBodilessEntity();
         assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+        // 5. generateTopic=true 요청 시 selectedTopicId=null, topicTitle/topicSituation 반환 확인
+        CreateDraftResponse generatedResp = client.post()
+                .uri("/api/ai/dialogue/sessions/draft")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new CreateDraftRequest(
+                        506L,
+                        PlaceCode.PLAYGROUND,
+                        "민수",
+                        null,
+                        null,
+                        List.of(),
+                        new ChildProfileContext(1L, "하늘", 8, 2, "공놀이", null, null, List.of(), List.of(), "SUNNY", 20.0),
+                        List.of(),
+                        null,
+                        true,
+                        List.of(new CreateDraftRequest.RecentTopicSummary(
+                                "모래성이 무너진 날",
+                                com.onestep.ai.common.model.EmotionType.SAD,
+                                "위로하기"
+                        ))
+                ))
+                .retrieve()
+                .body(CreateDraftResponse.class);
+        assertThat(generatedResp).isNotNull();
+        assertThat(generatedResp.selectedTopicId()).isNull();
+        assertThat(generatedResp.topicTitle()).isNotBlank();
+        assertThat(generatedResp.topicSituation()).isNotBlank();
+        client.delete().uri("/api/ai/dialogue/sessions/506/draft").retrieve().toBodilessEntity();
     }
 }

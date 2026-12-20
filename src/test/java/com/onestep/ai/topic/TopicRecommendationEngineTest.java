@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
+import com.onestep.ai.dialogue.CreateDraftRequest;
 import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
@@ -71,5 +72,67 @@ class TopicRecommendationEngineTest {
 
         double ratio = (double) customPicked / totalDraws;
         assertThat(ratio).isGreaterThan(0.10).isLessThanOrEqualTo(0.45);
+    }
+
+    @Test
+    void optionAGeneratesNewTopicWhenCustomCapReachedAndWeightsWeakEmotion() {
+        ChildProfileContext cappedProfile = new ChildProfileContext(
+                1L, "민준", 8, 2, "공룡", EmotionType.SAD, "위로하기",
+                List.of(101L, 101L, 1L, 2L),
+                List.of(), "SUNNY", 22.0
+        );
+        List<CreateDraftRequest.RecentTopicSummary> twoConsecutiveCustom = List.of(
+                new CreateDraftRequest.RecentTopicSummary("커스텀 공놀이", EmotionType.HAPPY, "차례 기다리기"),
+                new CreateDraftRequest.RecentTopicSummary("커스텀 공놀이", EmotionType.HAPPY, "차례 기다리기"),
+                new CreateDraftRequest.RecentTopicSummary("모래성", EmotionType.SAD, "위로하기")
+        );
+
+        Random seeded = new Random(99L);
+        int sadCount = 0;
+        int happyCount = 0;
+        for (int i = 0; i < 120; i++) {
+            TopicRecommendationEngine.TopicSelectionResult decision = engine.decideForDraft(
+                    null, true, sampleCandidates(), twoConsecutiveCustom, PlaceCode.PLAYGROUND, cappedProfile, seeded
+            );
+            assertThat(decision.generateNewTopic()).isTrue();
+            assertThat(decision.selectedCandidate()).isNull();
+            assertThat(decision.generationSeed()).isNotNull();
+            if (decision.generationSeed().targetEmotion() == EmotionType.SAD) {
+                sadCount++;
+            } else if (decision.generationSeed().targetEmotion() == EmotionType.HAPPY) {
+                happyCount++;
+            }
+        }
+        assertThat(sadCount).isGreaterThan(happyCount);
+
+        // 커스텀 비중이 40% 미만이면 가중치에 따라 커스텀이 선택될 수 있음
+        ChildProfileContext eligibleProfile = new ChildProfileContext(
+                1L, "민준", 8, 2, "공룡", EmotionType.SAD, "위로하기",
+                List.of(1L, 2L, 3L),
+                List.of(), "SUNNY", 22.0
+        );
+        List<CreateDraftRequest.RecentTopicSummary> mostlyDefault = List.of(
+                new CreateDraftRequest.RecentTopicSummary("그네", EmotionType.HAPPY, "감정 공감"),
+                new CreateDraftRequest.RecentTopicSummary("모래성", EmotionType.SAD, "위로하기"),
+                new CreateDraftRequest.RecentTopicSummary("미끄럼틀", EmotionType.ANGRY, "함께 화내주기"),
+                new CreateDraftRequest.RecentTopicSummary("빵집 산책", EmotionType.NEUTRAL, "기다리기"),
+                new CreateDraftRequest.RecentTopicSummary("깜짝 선물", EmotionType.SURPRISED, "안부 묻기")
+        );
+        int pickedCustom = 0;
+        int generatedNew = 0;
+        Random mixRng = new Random(7L);
+        for (int i = 0; i < 150; i++) {
+            TopicRecommendationEngine.TopicSelectionResult decision = engine.decideForDraft(
+                    null, true, sampleCandidates(), mostlyDefault, PlaceCode.PLAYGROUND, eligibleProfile, mixRng
+            );
+            if (decision.generateNewTopic()) {
+                generatedNew++;
+            } else {
+                assertThat(decision.selectedCandidate().isDefault()).isFalse();
+                pickedCustom++;
+            }
+        }
+        assertThat(pickedCustom).isGreaterThan(0);
+        assertThat(generatedNew).isGreaterThan(pickedCustom);
     }
 }
