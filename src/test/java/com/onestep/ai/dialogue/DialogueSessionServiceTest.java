@@ -21,6 +21,7 @@ import com.onestep.ai.safety.RuleBasedSafetyDetector;
 import com.onestep.ai.safety.SafetyGuardService;
 import com.onestep.ai.safety.StabilizingMessageCatalog;
 import com.onestep.ai.topic.ChildProfileContext;
+import com.onestep.ai.topic.TopicCandidate;
 import com.onestep.ai.topic.TopicRecommendationEngine;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -140,9 +141,14 @@ class DialogueSessionServiceTest {
         DialogueSessionService liveLikeService = createService(false, "dummy-key", brokenLlm, cache);
 
         CreateDraftResponse fallbackDraft = liveLikeService.createDraft(new CreateDraftRequest(
-                202L, PlaceCode.BAKERY, "지유", null, null, List.of(), null, List.of(), null
+                202L, PlaceCode.BAKERY, "지유", null,
+                new TopicCandidate(99L, PlaceCode.BAKERY, "모래성이 무너진 날", EmotionType.SAD, "슬픈 상황", "위로하기", 1, false),
+                List.of(), null, List.of(), null
         ));
         assertThat(fallbackDraft.isFallback()).isTrue();
+        assertThat(fallbackDraft.topicEmotion()).isEqualTo(EmotionType.HAPPY);
+        assertThat(fallbackDraft.topicTitle()).isEqualTo(TopicRecommendationEngine.builtinDefault(PlaceCode.BAKERY).title());
+        assertThat(fallbackDraft.topicSituation()).isEqualTo(TopicRecommendationEngine.builtinDefault(PlaceCode.BAKERY).situation());
         assertThat(fallbackDraft.firstTurn().turnNo()).isEqualTo(1);
 
         RefineTurnResponse blocked = liveLikeService.refineOnWrongOrUnknown(

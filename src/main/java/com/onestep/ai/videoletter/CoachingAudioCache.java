@@ -18,6 +18,8 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -44,6 +46,7 @@ public class CoachingAudioCache {
     ) {
     }
 
+    private static final Logger log = LoggerFactory.getLogger(CoachingAudioCache.class);
     private static final String EXPRESSION_OK_TEXT = "우와, 표정은 정말 멋지게 잘 지었어!";
     private static final String SPEECH_OK_TEXT = "말은 정말 다정하게 잘해 줬어!";
 
@@ -151,6 +154,8 @@ public class CoachingAudioCache {
 
     public List<FeedbackAudioClip> getGlobalCoachingPack(String npcName) {
         List<String> keys = new ArrayList<>(8);
+        List<String> kinds = new ArrayList<>(8);
+        List<String> texts = new ArrayList<>(8);
         List<CompletableFuture<FeedbackAudioClip>> futures = new ArrayList<>(8);
         for (ExpressionCue cue : ExpressionCue.values()) {
             if (cue == ExpressionCue.NONE) {
@@ -158,18 +163,24 @@ public class CoachingAudioCache {
             }
             String key = globalCacheKey("CUE_" + cue.name(), npcName);
             keys.add(key);
+            kinds.add("EXPRESSION_COACHING");
+            texts.add(cue.koreanHint());
             futures.add(startGlobalSynthesis("EXPRESSION_COACHING", key, cue.koreanHint(), npcName));
         }
         String exprOkKey = globalCacheKey("BRIDGE_EXPRESSION_OK", npcName);
         keys.add(exprOkKey);
+        kinds.add("EXPRESSION_OK_PREFIX");
+        texts.add(EXPRESSION_OK_TEXT);
         futures.add(startGlobalSynthesis("EXPRESSION_OK_PREFIX", exprOkKey, EXPRESSION_OK_TEXT, npcName));
         String speechOkKey = globalCacheKey("BRIDGE_SPEECH_OK", npcName);
         keys.add(speechOkKey);
+        kinds.add("SPEECH_OK_PREFIX");
+        texts.add(SPEECH_OK_TEXT);
         futures.add(startGlobalSynthesis("SPEECH_OK_PREFIX", speechOkKey, SPEECH_OK_TEXT, npcName));
 
         List<FeedbackAudioClip> clips = new ArrayList<>(futures.size());
         for (int i = 0; i < futures.size(); i++) {
-            clips.add(awaitGlobalSynthesis(keys.get(i), futures.get(i)));
+            clips.add(awaitGlobalSynthesis(keys.get(i), kinds.get(i), texts.get(i), futures.get(i)));
         }
         return List.copyOf(clips);
     }
@@ -238,21 +249,23 @@ public class CoachingAudioCache {
         if (sessionId != null) {
             scenarioCache.put(sessionId, initialBundle);
             successFuture.thenAccept(resolvedSuccess ->
-                    scenarioCache.asMap().computeIfPresent(sessionId, (id, existing) -> existing == initialBundle
-                            ? new ScenarioAudioBundle(
-                            greetingText,
-                            greetingClip,
-                            speechHintText,
-                            existing.speechHintClip(),
-                            successText,
-                            resolvedSuccess,
-                            modelSpeech,
-                            topicTitle,
-                            emotion,
-                            commLevel,
-                            npcName
-                    )
-                            : existing)
+                    scenarioCache.asMap().computeIfPresent(sessionId, (id, existing) ->
+                            existing.successText().equals(successText)
+                                    && (existing.successClip() == null || existing.successClip().audioBase64() == null)
+                                    ? new ScenarioAudioBundle(
+                                    existing.greetingText(),
+                                    existing.greetingClip(),
+                                    existing.speechHintText(),
+                                    existing.speechHintClip(),
+                                    existing.successText(),
+                                    resolvedSuccess,
+                                    existing.modelAnswerSpeech(),
+                                    existing.topicTitle(),
+                                    existing.targetEmotion(),
+                                    existing.commLevel(),
+                                    existing.npcName()
+                            )
+                                    : existing)
             );
         }
 
@@ -391,7 +404,7 @@ public class CoachingAudioCache {
             return new FeedbackAudioClip(kind, text, null, "audio/mpeg");
         }
         CompletableFuture<FeedbackAudioClip> future = startGlobalSynthesis(kind, key, text, npcName, emotion);
-        return awaitGlobalSynthesis(key, future);
+        return awaitGlobalSynthesis(key, kind, text, future);
     }
 
     private CompletableFuture<FeedbackAudioClip> startGlobalSynthesis(
@@ -408,12 +421,24 @@ public class CoachingAudioCache {
         );
     }
 
-    private FeedbackAudioClip awaitGlobalSynthesis(String key, CompletableFuture<FeedbackAudioClip> future) {
-        FeedbackAudioClip clip = future.join();
-        if (clip.audioBase64() == null) {
+    private FeedbackAudioClip awaitGlobalSynthesis(
+            String key,
+            String kind,
+            String text,
+            CompletableFuture<FeedbackAudioClip> future
+    ) {
+        try {
+            FeedbackAudioClip clip = future.join();
+            if (clip.audioBase64() == null) {
+                globalInFlightCache.remove(key, future);
+            }
+            return clip;
+        } catch (RuntimeException ex) {
             globalInFlightCache.remove(key, future);
+            log.warn("[CoachingAudioCache] 전역 TTS 합성 실패 -> 캐시 해제 및 텍스트 전용 반환 (key={}, reason={})",
+                    key, ex.getMessage());
+            return new FeedbackAudioClip(kind, text, null, "audio/mpeg");
         }
-        return clip;
     }
 
     private static String resolveModelSpeech(

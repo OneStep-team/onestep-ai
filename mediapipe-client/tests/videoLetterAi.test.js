@@ -654,3 +654,197 @@ test('연속 영상통화 모드에서 피드백 중 카메라/AudioContext를 �
     globalThis.Blob = origBlob;
   }
 });
+
+test('NPC 발화 중 얼굴 이탈·무표정 프레임은 아동 표정 판정과 maxNoFaceGapMs에서 제외된다', () => {
+  const tracker = createSessionTracker({
+    targetEmotion: 'HAPPY',
+    npcSide: 'LEFT',
+    mirrorX: true,
+    noFaceThresholdMs: 2000
+  });
+  const landmarks = createMockLandmarks({ gazeX: 0.35, mirrorX: true });
+
+  // NPC가 말하는 3초 동안 아이가 고개를 돌려 얼굴 미인식 상태
+  let alertSeen = false;
+  for (let ms = 0; ms <= 3000; ms += 500) {
+    const res = tracker.pushFrame({
+      timestampMs: ms,
+      faceDetected: false,
+      isNpcSpeaking: true
+    });
+    if (res.noFaceAlert) {
+      alertSeen = true;
+    }
+  }
+  assert.equal(alertSeen, false);
+
+  // NPC 발화 종료 직후 아이가 활짝 웃으며 말함
+  tracker.markSpeechStart(3200);
+  for (let ms = 3200; ms <= 3800; ms += 100) {
+    tracker.pushFrame({
+      timestampMs: ms,
+      faceDetected: true,
+      blendshapes: { mouthSmileLeft: 0.85, mouthSmileRight: 0.85, cheekSquintLeft: 0.7, cheekSquintRight: 0.7 },
+      landmarks,
+      isNpcSpeaking: false
+    });
+  }
+
+  const summary = tracker.summarize({ audioDetected: true });
+  assert.equal(summary.maxNoFaceGapMs, 0);
+  assert.equal(summary.facePresenceRatio, 100);
+  assert.equal(summary.isExpressionOk, true);
+  assert.equal(summary.exceptionType, null);
+});
+
+test('이전 세션 콜백이 늦게 끝나도 새 세션을 덮어쓰지 않으며 VAD NO_RESPONSE는 항상 exceptionType을 포함한다', async () => {
+  const origPerf = globalThis.performance;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origAudioContext = globalThis.AudioContext;
+  const origMediaRecorder = globalThis.MediaRecorder;
+  const origBlob = globalThis.Blob;
+
+  let nowMs = 0;
+  let nextTick = null;
+  let rmsSample = 0.002;
+  let seq = 0;
+  const recorders = [];
+
+  globalThis.performance = { now: () => nowMs };
+  globalThis.requestAnimationFrame = (fn) => {
+    nextTick = fn;
+    return ++seq;
+  };
+  globalThis.cancelAnimationFrame = () => {
+    nextTick = null;
+  };
+  globalThis.AudioContext = class {
+    constructor() {
+      this.state = 'running';
+    }
+    createMediaStreamSource() {
+      return { connect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 8,
+        getFloatTimeDomainData(buf) {
+          buf.fill(rmsSample);
+        }
+      };
+    }
+    async close() {
+      this.state = 'closed';
+    }
+  };
+  globalThis.MediaRecorder = class {
+    constructor() {
+      this.id = recorders.length + 1;
+      this.state = 'inactive';
+      this.mimeType = 'audio/webm';
+      this.ondataavailable = null;
+      this.onstop = null;
+      recorders.push(this);
+    }
+    start() {
+      this.state = 'recording';
+    }
+    stop() {
+      this.state = 'inactive';
+      if (this.onstop) {
+        this.onstop();
+      }
+    }
+  };
+  globalThis.Blob = class {
+    constructor(parts, opts) {
+      this.parts = parts;
+      this.type = opts?.type;
+      this.size = parts.reduce((acc, p) => acc + (p.size || 0), 0);
+    }
+  };
+
+  try {
+    const ai = useVideoLetterAi();
+    const videoEl = { readyState: 2, currentTime: 0 };
+    const mockLandmarker = {
+      detectForVideo: () => ({
+        faceLandmarks: [[{ x: 0.5, y: 0.5 }, { x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }]],
+        faceBlendshapes: [{ categories: [{ categoryName: 'mouthSmileLeft', score: 0.85 }, { categoryName: 'mouthSmileRight', score: 0.85 }] }]
+      })
+    };
+
+    // 1) 세션 1에서 늦게 끝나는 onAutoSpeechEnded 생성
+    let resolveStale = null;
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: {},
+      landmarker: mockLandmarker,
+      commLevel: 3,
+      targetEmotion: 'HAPPY',
+      continuous: true,
+      onAutoSpeechEnded: () => new Promise((resolve) => {
+        resolveStale = () => resolve({ finished: false });
+      })
+    });
+    for (const t of [0, 600]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+    rmsSample = 0.12;
+    for (const t of [700, 1000]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+    rmsSample = 0.002;
+    nowMs = 1100;
+    videoEl.currentTime = 1.1;
+    await nextTick();
+    nowMs = 4300;
+    videoEl.currentTime = 4.3;
+    const staleTick = nextTick();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 2) 세션 2 시작(재진입) 후 stale 콜백 완료 -> 세션 2 녹음기가 중복 생성되지 않아야 함
+    let noRespSummary = null;
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: {},
+      landmarker: mockLandmarker,
+      commLevel: 3,
+      targetEmotion: 'HAPPY',
+      continuous: true,
+      onNoResponse: (summary) => {
+        noRespSummary = summary;
+        return { finished: true };
+      }
+    });
+    const recorderCountForSession2 = recorders.length;
+    resolveStale();
+    await staleTick;
+    assert.equal(recorders.length, recorderCountForSession2);
+    assert.equal(ai.isRunning(), true);
+
+    // 3) 비디오 프레임 시간 정체 상태에서 VAD NO_RESPONSE 발생 -> exceptionType === 'NO_RESPONSE' 보장
+    rmsSample = 0.002;
+    for (const t of [5000, 5600, 10600, 15800]) {
+      nowMs = t;
+      videoEl.currentTime = 5.0; // 프레임 갱신 멈춤(tracker 시간 정체)
+      await nextTick();
+    }
+    assert.ok(noRespSummary);
+    assert.equal(noRespSummary.exceptionType, EXCEPTION_TYPES.NO_RESPONSE);
+    assert.equal(ai.isRunning(), false);
+  } finally {
+    globalThis.performance = origPerf;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.AudioContext = origAudioContext;
+    globalThis.MediaRecorder = origMediaRecorder;
+    globalThis.Blob = origBlob;
+  }
+});

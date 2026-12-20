@@ -132,11 +132,7 @@ public class TopicRecommendationEngine {
             boolean consecutiveTwoCustom = recentTopics.size() >= 2
                     && isCustomTitle(recentTopics.get(0).title(), customTitles)
                     && isCustomTitle(recentTopics.get(1).title(), customTitles);
-            if (consecutiveTwoCustom || recentCustomRatio >= CUSTOM_RATIO_CAP) {
-                return false;
-            }
-            double customProbability = Math.min(CUSTOM_RATIO_CAP, Math.max(0.10, CUSTOM_RATIO_CAP - recentCustomRatio * 0.5));
-            return rng.nextDouble() < customProbability;
+            return shouldSelectCustomPool(recentCustomRatio, consecutiveTwoCustom, rng);
         }
 
         if (recentWindow.isEmpty()) {
@@ -147,11 +143,7 @@ public class TopicRecommendationEngine {
         boolean consecutiveTwoCustom = recentWindow.size() >= 2
                 && customIds.contains(recentWindow.get(0))
                 && customIds.contains(recentWindow.get(1));
-        if (consecutiveTwoCustom || recentCustomRatio >= CUSTOM_RATIO_CAP) {
-            return false;
-        }
-        double customProbability = Math.min(CUSTOM_RATIO_CAP, Math.max(0.10, CUSTOM_RATIO_CAP - recentCustomRatio * 0.5));
-        return rng.nextDouble() < customProbability;
+        return shouldSelectCustomPool(recentCustomRatio, consecutiveTwoCustom, rng);
     }
 
     public GeneratedTopicSeed selectGenerationSeed(
@@ -322,12 +314,19 @@ public class TopicRecommendationEngine {
                 && customIds.contains(recentWindow.get(0))
                 && customIds.contains(recentWindow.get(1));
 
-        if (consecutiveTwoCustom || recentCustomRatio >= CUSTOM_RATIO_CAP) {
-            return defaultPool;
-        }
+        return shouldSelectCustomPool(recentCustomRatio, consecutiveTwoCustom, rng) ? customPool : defaultPool;
+    }
 
+    private static boolean shouldSelectCustomPool(
+            double recentCustomRatio,
+            boolean consecutiveTwoCustom,
+            RandomGenerator rng
+    ) {
+        if (consecutiveTwoCustom || recentCustomRatio >= CUSTOM_RATIO_CAP) {
+            return false;
+        }
         double customProbability = Math.min(CUSTOM_RATIO_CAP, Math.max(0.10, CUSTOM_RATIO_CAP - recentCustomRatio * 0.5));
-        return rng.nextDouble() < customProbability ? customPool : defaultPool;
+        return rng.nextDouble() < customProbability;
     }
 
     private TopicCandidate weightedPick(

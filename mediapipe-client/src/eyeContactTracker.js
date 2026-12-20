@@ -113,6 +113,14 @@ export function createSessionTracker({
       }
 
       if (!faceDetected) {
+        if (isNpcSpeaking) {
+          firstNoFaceMs = null;
+          continuousNoFaceMs = 0;
+          return {
+            faceDetected: false,
+            noFaceAlert: false
+          };
+        }
         if (firstNoFaceMs === null) {
           firstNoFaceMs = timestampMs;
         }
@@ -121,7 +129,8 @@ export function createSessionTracker({
         frameHistory.push({
           timestampMs,
           deltaMs,
-          faceDetected: false
+          faceDetected: false,
+          npcSpeaking: false
         });
         return {
           faceDetected: false,
@@ -143,6 +152,7 @@ export function createSessionTracker({
         timestampMs,
         deltaMs,
         faceDetected: true,
+        npcSpeaking: Boolean(isNpcSpeaking),
         detectedEmotion: smoothed.detectedEmotion,
         confidence: smoothed.confidence,
         scores: smoothed.scores,
@@ -169,18 +179,16 @@ export function createSessionTracker({
       hasAnySpeech = true;
     },
 
-    markSpeechDetected() {
-      this.markSpeechStart(lastTimestampMs ?? Date.now());
-    },
-
     summarize({ audioDetected = false } = {}) {
       if (audioDetected) {
         hasAnySpeech = true;
       }
 
+      const childFrames = frameHistory.filter((f) => !f.npcSpeaking);
+      const sourceHistory = childFrames.length > 0 ? childFrames : frameHistory;
       const windowStartMs = speechStartMs !== null ? (speechStartMs - preSpeechBufferMs) : -Infinity;
-      const evaluated = frameHistory.filter((f) => f.timestampMs >= windowStartMs);
-      const frames = evaluated.length > 0 ? evaluated : frameHistory;
+      const evaluated = sourceHistory.filter((f) => f.timestampMs >= windowStartMs);
+      const frames = evaluated.length > 0 ? evaluated : sourceHistory;
 
       const totalFrames = frames.length;
       const faceList = frames.filter((f) => f.faceDetected);

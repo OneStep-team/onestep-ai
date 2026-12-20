@@ -55,6 +55,7 @@ export async function preloadFaceLandmarker({
 export function useVideoLetterAi() {
   let rafId = null;
   let running = false;
+  let sessionSeq = 0;
   let turnBusy = false;
   let isNpcSpeaking = false;
   let turnState = 'IDLE';
@@ -129,6 +130,22 @@ export function useVideoLetterAi() {
     }
   }
 
+  function resumeListening(recalibrate) {
+    if (recalibrate) {
+      vad.reset();
+    } else {
+      vad.resetForNextTurn();
+    }
+    tracker.reset();
+    audioChunks = [];
+    activeRmsSum = 0;
+    activeRmsCount = 0;
+    startRecorder(currentAudioStream);
+    isNpcSpeaking = false;
+    turnBusy = false;
+    emitTurnState(recalibrate ? 'CALIBRATING' : 'LISTENING');
+  }
+
   async function startHandsFreeSession({
     videoElement,
     audioStream = null,
@@ -167,6 +184,7 @@ export function useVideoLetterAi() {
     turnBusy = false;
     isNpcSpeaking = false;
     turnStateListener = onTurnStateChange;
+    const mySeq = ++sessionSeq;
     running = true;
     emitTurnState('CALIBRATING');
 
@@ -183,7 +201,7 @@ export function useVideoLetterAi() {
 
     let lastVideoTime = -1;
     const tick = async () => {
-      if (!running || !videoElement) {
+      if (!running || mySeq !== sessionSeq || !videoElement) {
         return;
       }
       const nowMs = performance.now();
@@ -232,7 +250,7 @@ export function useVideoLetterAi() {
             isNpcSpeaking = true;
             emitTurnState('EVALUATING');
             const payload = await extractTurnPayload();
-            if (!running) {
+            if (!running || mySeq !== sessionSeq) {
               return;
             }
             rafId = requestAnimationFrame(tick);
@@ -240,33 +258,17 @@ export function useVideoLetterAi() {
               const cbResult = typeof onAutoSpeechEnded === 'function'
                 ? await onAutoSpeechEnded(payload)
                 : null;
-              if (!running) {
+              if (!running || mySeq !== sessionSeq) {
                 return;
               }
               if (shouldEndCall(cbResult)) {
                 await stopAndBuildPayload();
                 return;
               }
-              tracker.reset();
-              vad.resetForNextTurn();
-              audioChunks = [];
-              activeRmsSum = 0;
-              activeRmsCount = 0;
-              startRecorder(currentAudioStream);
-              isNpcSpeaking = false;
-              turnBusy = false;
-              emitTurnState('LISTENING');
+              resumeListening(false);
             } catch (err) {
-              if (running) {
-                tracker.reset();
-                vad.resetForNextTurn();
-                audioChunks = [];
-                activeRmsSum = 0;
-                activeRmsCount = 0;
-                startRecorder(currentAudioStream);
-                isNpcSpeaking = false;
-                turnBusy = false;
-                emitTurnState('LISTENING');
+              if (running && mySeq === sessionSeq) {
+                resumeListening(false);
               }
               throw err;
             }
@@ -274,7 +276,13 @@ export function useVideoLetterAi() {
           } else if (vadResult.event === 'NO_RESPONSE') {
             turnBusy = true;
             isNpcSpeaking = true;
-            const summary = tracker.summarize({ audioDetected: false });
+            const rawSummary = tracker.summarize({ audioDetected: false });
+            const summary = {
+              ...rawSummary,
+              exceptionType: rawSummary.exceptionType === EXCEPTION_TYPES.NO_FACE
+                ? EXCEPTION_TYPES.NO_FACE
+                : EXCEPTION_TYPES.NO_RESPONSE
+            };
             discardActiveRecorder();
             audioChunks = [];
             activeRmsSum = 0;
@@ -284,27 +292,17 @@ export function useVideoLetterAi() {
               const noRespResult = typeof onNoResponse === 'function'
                 ? await onNoResponse(summary)
                 : null;
-              if (!running) {
+              if (!running || mySeq !== sessionSeq) {
                 return;
               }
               if (shouldEndCall(noRespResult)) {
                 await stopAndBuildPayload();
                 return;
               }
-              vad.reset();
-              tracker.reset();
-              startRecorder(currentAudioStream);
-              isNpcSpeaking = false;
-              turnBusy = false;
-              emitTurnState('CALIBRATING');
+              resumeListening(true);
             } catch (err) {
-              if (running) {
-                vad.reset();
-                tracker.reset();
-                startRecorder(currentAudioStream);
-                isNpcSpeaking = false;
-                turnBusy = false;
-                emitTurnState('CALIBRATING');
+              if (running && mySeq === sessionSeq) {
+                resumeListening(true);
               }
               throw err;
             }
@@ -397,6 +395,7 @@ export function useVideoLetterAi() {
   }
 
   async function stopAndBuildPayload() {
+    sessionSeq++;
     running = false;
     turnBusy = false;
     isNpcSpeaking = false;

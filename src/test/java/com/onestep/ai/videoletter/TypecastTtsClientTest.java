@@ -40,7 +40,6 @@ class TypecastTtsClientTest {
                 null,
                 null,
                 null,
-                null,
                 "tc_default",
                 "tc_minsu",
                 "tc_jiyu",
@@ -54,7 +53,6 @@ class TypecastTtsClientTest {
         assertThat(props.baseUrl()).isEqualTo("https://api.typecast.ai");
         assertThat(props.model()).isEqualTo("ssfm-v30");
         assertThat(props.language()).isEqualTo("kor");
-        assertThat(props.audioFormat()).isEqualTo("mp3");
         assertThat(props.resolveVoiceId("지유")).isEqualTo("tc_jiyu");
         assertThat(props.resolveVoiceId("민수")).isEqualTo("tc_minsu");
         assertThat(props.resolveVoiceId("하늘")).isEqualTo("tc_default");
@@ -67,7 +65,7 @@ class TypecastTtsClientTest {
                 .doesNotContain("tc-secret-123");
 
         TypecastProperties unconfigured = new TypecastProperties(
-                "   ", null, null, null, null, "tc_default", null, null, null, null, null, 10
+                "   ", null, null, null, "tc_default", null, null, null, null, null, 10
         );
         assertThat(unconfigured.isConfigured()).isFalse();
 
@@ -105,7 +103,7 @@ class TypecastTtsClientTest {
 
         // ssfm-v21: SURPRISED -> happy, emotion_type 미포함
         TypecastProperties v21Props = new TypecastProperties(
-                "tc-key", null, "ssfm-v21", "kor", "mp3", "tc_default", null, null, 100, 0, 0.95, 10
+                "tc-key", null, "ssfm-v21", "kor", "tc_default", null, null, 100, 0, 0.95, 10
         );
         Map<String, Object> v21Body = TypecastTtsClient.buildRequestBody(
                 "우와!", "tc_default", v21Props, EmotionType.SURPRISED, false
@@ -126,7 +124,7 @@ class TypecastTtsClientTest {
 
         RestClient unusedClient = RestClient.create("https://api.typecast.ai");
         TypecastProperties configuredProps = new TypecastProperties(
-                "tc-key", null, "ssfm-v30", "kor", "mp3", "tc_default", "tc_minsu", "tc_jiyu", 100, 0, 0.95, 5
+                "tc-key", null, "ssfm-v30", "kor", "tc_default", "tc_minsu", "tc_jiyu", 100, 0, 0.95, 5
         );
         GmsAiProperties mockGms = new GmsAiProperties(
                 "gms-key", null, null, null, null, null, null, null, 5, 60, true, false
@@ -145,7 +143,7 @@ class TypecastTtsClientTest {
 
         // 미설정 시 OpenAI TTS 자동 폴백
         TypecastProperties unconfiguredProps = new TypecastProperties(
-                "", null, null, null, null, "", "", "", null, null, null, 5
+                "", null, null, null, "", "", "", null, null, null, 5
         );
         TypecastTtsClient unconfiguredClient = new TypecastTtsClient(
                 unusedClient, unconfiguredProps, liveGms, openAiFallback, executor
@@ -191,6 +189,31 @@ class TypecastTtsClientTest {
         assertThat(capturedBodies.get(0)).contains("\"emotion_preset\":\"toneup\"");
         assertThat(capturedBodies.get(1)).contains("\"emotion_preset\":\"normal\"");
         verify(openAiFallback, never()).synthesizeFriendlyFeedback("깜짝 놀랐지?", "지유", EmotionType.SURPRISED);
+
+        // 401 인증 오류 시 normal 프리셋 재시도 없이 즉시 OpenAI 폴백 (Typecast 1회만 호출)
+        AtomicInteger unauthorizedCalls = new AtomicInteger(0);
+        RestClient unauthorizedClient = RestClient.builder()
+                .baseUrl("https://api.typecast.ai")
+                .requestFactory((uri, method) -> new MockClientHttpRequest(method, uri) {
+                    @Override
+                    protected ClientHttpResponse executeInternal() {
+                        unauthorizedCalls.incrementAndGet();
+                        var resp = new MockClientHttpResponse(
+                                "{\"detail\":\"unauthorized\"}".getBytes(StandardCharsets.UTF_8),
+                                HttpStatus.UNAUTHORIZED
+                        );
+                        resp.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+                        return resp;
+                    }
+                })
+                .build();
+        TypecastTtsClient unauthorizedTts = new TypecastTtsClient(
+                unauthorizedClient, configuredProps, liveGms, openAiFallback, executor
+        );
+        assertThat(unauthorizedTts.synthesizeFriendlyFeedback("반가워!", "지유", EmotionType.HAPPY))
+                .contains("OPENAI_FALLBACK".getBytes(StandardCharsets.UTF_8));
+        assertThat(unauthorizedCalls.get()).isEqualTo(1);
+        verify(openAiFallback, times(1)).synthesizeFriendlyFeedback("반가워!", "지유", EmotionType.HAPPY);
 
         // 500 장애 시 OpenAI TTS 자동 폴백
         RestClient failingClient = RestClient.builder()
@@ -246,5 +269,22 @@ class TypecastTtsClientTest {
         sharedCache.getExpressionOkPrefix(true, "민수");
 
         verify(sharedVoiceTts, times(1)).synthesizeFriendlyFeedback(anyString(), any(), any());
+    }
+
+    @Test
+    void evictsFailedFutureFromGlobalCacheSoNextRequestRecovers() {
+        TtsClient flakyTts = mock(TtsClient.class);
+        when(flakyTts.voiceKeyFor(any())).thenReturn("default");
+        when(flakyTts.synthesizeFriendlyFeedback(anyString(), any(), any()))
+                .thenThrow(new IllegalStateException("temporary boom"))
+                .thenReturn(Optional.of("RECOVERED".getBytes(StandardCharsets.UTF_8)));
+
+        CoachingAudioCache cache = new CoachingAudioCache(flakyTts, new SessionDraftCache(), executor);
+        FeedbackAudioClip first = cache.getExpressionOkPrefix(true, "지유");
+        assertThat(first.audioBase64()).isNull();
+        assertThat(first.text()).isNotBlank();
+
+        FeedbackAudioClip second = cache.getExpressionOkPrefix(true, "지유");
+        assertThat(second.audioBase64()).isNotBlank();
     }
 }

@@ -82,13 +82,6 @@ public class DialoguePromptBuilder {
             ChildProfileContext profile,
             String ragContext
     ) {
-        String placeLabel = placeCode == PlaceCode.BAKERY ? "빵집" : "놀이터";
-        String resolvedNpc = (npcName == null || npcName.isBlank())
-                ? (placeCode == PlaceCode.BAKERY ? "지유" : "민수")
-                : npcName.trim();
-        String personality = (npcPersonality == null || npcPersonality.isBlank())
-                ? "친절하고 또박또박 말하는 또래 친구. 쉬운 말과 직설 화법만 사용한다."
-                : npcPersonality.trim();
         String recentTopicsBlock = (recentTopics == null || recentTopics.isEmpty())
                 ? "없음"
                 : recentTopics.stream()
@@ -99,14 +92,93 @@ public class DialoguePromptBuilder {
                             return title + "(" + emo + ")";
                         })
                         .collect(Collectors.joining(" / "));
+
+        return formatCommonContextHeader(placeCode, npcName, npcPersonality, profile) + """
+                지정 목표 감정: %s, 권장 목표 기술: %s, 난이도: %d
+                최근 주제 10개(절대 겹치지 않는 새로운 일상 에피소드 창작 필수): %s%s
+
+                [사회성 훈련 가이드]
+                %s
+                """.formatted(
+                seed.targetEmotion().name(),
+                seed.targetSkill(),
+                seed.difficulty(),
+                recentTopicsBlock,
+                formatCueSuffix(seed.targetEmotion(), profile),
+                ragContext
+        );
+    }
+
+    public String buildDraftUserPrompt(
+            PlaceCode placeCode,
+            String npcName,
+            String npcPersonality,
+            TopicCandidate topic,
+            ChildProfileContext profile,
+            String ragContext
+    ) {
+        String recentBlock = (profile.recentSituations() == null || profile.recentSituations().isEmpty())
+                ? "없음"
+                : profile.recentSituations().stream().limit(3).collect(Collectors.joining(" / "));
+
+        return formatCommonContextHeader(placeCode, npcName, npcPersonality, profile) + """
+                목표 감정: %s, 주제: %s (%s), 목표 기술: %s, 난이도: %d
+                최근 대화(겹치지 않게 변주): %s%s
+
+                [사회성 훈련 가이드]
+                %s
+                """.formatted(
+                topic.npcEmotion().name(),
+                topic.title(),
+                topic.situation(),
+                topic.targetSkill() != null ? topic.targetSkill() : "감정 공감",
+                topic.difficulty(),
+                recentBlock,
+                formatCueSuffix(topic.npcEmotion(), profile),
+                ragContext
+        );
+    }
+
+    private static String formatCommonContextHeader(
+            PlaceCode placeCode,
+            String npcName,
+            String npcPersonality,
+            ChildProfileContext profile
+    ) {
+        String placeLabel = placeCode == PlaceCode.BAKERY ? "빵집" : "놀이터";
+        String resolvedNpc = (npcName == null || npcName.isBlank())
+                ? (placeCode == PlaceCode.BAKERY ? "지유" : "민수")
+                : npcName.trim();
+        String personality = (npcPersonality == null || npcPersonality.isBlank())
+                ? "친절하고 또박또박 말하는 또래 친구. 쉬운 말과 직설 화법만 사용한다."
+                : npcPersonality.trim();
         String weatherInfo = profile.temperature() != null
                 ? profile.weatherType() + " (" + profile.temperature() + "도)"
                 : profile.weatherType();
         String familiarity = (profile.completedSessionCount() != null && profile.completedSessionCount() > 0)
                 ? "재회(" + profile.completedSessionCount() + "회 완료)"
                 : "첫 만남";
-        EmotionType confusedTarget = seed.targetEmotion() != null
-                ? profile.confusedEmotionPairs().get(seed.targetEmotion())
+        return """
+                아동 정보: 만 %d세, 별명 '%s', 의사소통 수준 comm_level=%d, 관심사=%s, 관계=%s
+                NPC 정보: 이름='%s', 성격=%s
+                장소: %s(%s), 오늘 날씨: %s
+                """.formatted(
+                profile.age(),
+                profile.nickname(),
+                profile.commLevel(),
+                profile.interests() != null && !profile.interests().isBlank() ? profile.interests() : "일반 놀이",
+                familiarity,
+                resolvedNpc,
+                personality,
+                placeLabel,
+                placeCode.name(),
+                weatherInfo
+        );
+    }
+
+    private static String formatCueSuffix(EmotionType targetEmotion, ChildProfileContext profile) {
+        EmotionType confusedTarget = targetEmotion != null
+                ? profile.confusedEmotionPairs().get(targetEmotion)
                 : null;
         String confusedCue = confusedTarget != null
                 ? ", 1턴 오답 보기에 혼동 감정(" + confusedTarget.name() + ") 배치 권장"
@@ -120,109 +192,7 @@ public class DialoguePromptBuilder {
         String closingCue = recentQuits >= 2
                 ? ", 4턴 마무리는 부담 없이 따뜻하게 권유"
                 : "";
-
-        return """
-                아동 정보: 만 %d세, 별명 '%s', 의사소통 수준 comm_level=%d, 관심사=%s, 관계=%s
-                NPC 정보: 이름='%s', 성격=%s
-                장소: %s(%s), 오늘 날씨: %s
-                지정 목표 감정: %s, 권장 목표 기술: %s, 난이도: %d
-                최근 주제 10개(절대 겹치지 않는 새로운 일상 에피소드 창작 필수): %s%s%s%s
-
-                [사회성 훈련 가이드]
-                %s
-                """.formatted(
-                profile.age(),
-                profile.nickname(),
-                profile.commLevel(),
-                profile.interests() != null && !profile.interests().isBlank() ? profile.interests() : "일반 놀이",
-                familiarity,
-                resolvedNpc,
-                personality,
-                placeLabel,
-                placeCode.name(),
-                weatherInfo,
-                seed.targetEmotion().name(),
-                seed.targetSkill(),
-                seed.difficulty(),
-                recentTopicsBlock,
-                confusedCue,
-                weakTurnCue,
-                closingCue,
-                ragContext
-        );
-    }
-
-    public String buildDraftUserPrompt(
-            PlaceCode placeCode,
-            String npcName,
-            String npcPersonality,
-            TopicCandidate topic,
-            ChildProfileContext profile,
-            String ragContext
-    ) {
-        String placeLabel = placeCode == PlaceCode.BAKERY ? "빵집" : "놀이터";
-        String resolvedNpc = (npcName == null || npcName.isBlank())
-                ? (placeCode == PlaceCode.BAKERY ? "지유" : "민수")
-                : npcName.trim();
-        String personality = (npcPersonality == null || npcPersonality.isBlank())
-                ? "친절하고 또박또박 말하는 또래 친구. 쉬운 말과 직설 화법만 사용한다."
-                : npcPersonality.trim();
-        String recentBlock = (profile.recentSituations() == null || profile.recentSituations().isEmpty())
-                ? "없음"
-                : profile.recentSituations().stream().limit(3).collect(Collectors.joining(" / "));
-        String weatherInfo = profile.temperature() != null
-                ? profile.weatherType() + " (" + profile.temperature() + "도)"
-                : profile.weatherType();
-        String familiarity = (profile.completedSessionCount() != null && profile.completedSessionCount() > 0)
-                ? "재회(" + profile.completedSessionCount() + "회 완료)"
-                : "첫 만남";
-        EmotionType confusedTarget = topic.npcEmotion() != null
-                ? profile.confusedEmotionPairs().get(topic.npcEmotion())
-                : null;
-        String confusedCue = confusedTarget != null
-                ? ", 1턴 오답 보기에 혼동 감정(" + confusedTarget.name() + ") 배치 권장"
-                : "";
-        String weakTurnCue = profile.weakTurnRole() != null
-                ? ", 취약 턴(" + profile.weakTurnRole().name() + ") 힌트를 더 구체적으로 작성"
-                : "";
-        long recentQuits = profile.recentClosingChoices().stream()
-                .filter(c -> c == com.onestep.ai.common.model.ClosingChoice.QUIT)
-                .count();
-        String closingCue = recentQuits >= 2
-                ? ", 4턴 마무리는 부담 없이 따뜻하게 권유"
-                : "";
-
-        return """
-                아동 정보: 만 %d세, 별명 '%s', 의사소통 수준 comm_level=%d, 관심사=%s, 관계=%s
-                NPC 정보: 이름='%s', 성격=%s
-                장소: %s(%s), 오늘 날씨: %s
-                목표 감정: %s, 주제: %s (%s), 목표 기술: %s, 난이도: %d
-                최근 대화(겹치지 않게 변주): %s%s%s%s
-
-                [사회성 훈련 가이드]
-                %s
-                """.formatted(
-                profile.age(),
-                profile.nickname(),
-                profile.commLevel(),
-                profile.interests() != null && !profile.interests().isBlank() ? profile.interests() : "일반 놀이",
-                familiarity,
-                resolvedNpc,
-                personality,
-                placeLabel,
-                placeCode.name(),
-                weatherInfo,
-                topic.npcEmotion().name(),
-                topic.title(),
-                topic.situation(),
-                topic.targetSkill() != null ? topic.targetSkill() : "감정 공감",
-                topic.difficulty(),
-                recentBlock,
-                confusedCue,
-                weakTurnCue,
-                closingCue,
-                ragContext
-        );
+        return confusedCue + weakTurnCue + closingCue;
     }
 
     public String buildRefinePrompt(

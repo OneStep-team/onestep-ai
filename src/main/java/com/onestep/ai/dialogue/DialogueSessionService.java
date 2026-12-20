@@ -30,6 +30,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
@@ -143,14 +145,18 @@ public class DialogueSessionService {
                 String userPrompt = promptBuilder.buildDraftUserPrompt(
                         placeCode, npcName, req.npcPersonality(), selectedTopic, profile, ragContext
                 );
+                EmotionType expectedEmotion = selectedTopic.npcEmotion();
                 AiExecutionResult<SessionDialogueDraft> execResult = resilientExecutor.execute(
-                        () -> callAndValidateDraft(systemPrompt, userPrompt, placeCode, selectedTopic.npcEmotion(), profile.commLevel()),
+                        () -> callAndValidateDraft(systemPrompt, userPrompt, placeCode, expectedEmotion, profile.commLevel()),
                         Objects::nonNull,
                         () -> fallbackContentLoader.load(placeCode, req.dbDefaultContentJson(), profile.commLevel())
                 );
                 draft = execResult.data();
                 isFallback = execResult.fallback();
                 elapsedMs = execResult.elapsedMs();
+                if (isFallback) {
+                    selectedTopic = resolveFallbackTopic(placeCode, selectedTopic, req.candidateTopics(), draft, profile.commLevel());
+                }
             }
         } else {
             TopicRecommendationEngine.GeneratedTopicSeed seed = selection.generationSeed();
@@ -314,6 +320,43 @@ public class DialogueSessionService {
 
     public void clearDraft(Long sessionId) {
         sessionDraftCache.evict(sessionId);
+    }
+
+    private static TopicCandidate resolveFallbackTopic(
+            PlaceCode placeCode,
+            TopicCandidate originalTopic,
+            List<TopicCandidate> candidates,
+            SessionDialogueDraft fallbackDraft,
+            int commLevel
+    ) {
+        EmotionType fallbackEmotion = fallbackDraft.topicEmotion();
+        if (originalTopic != null
+                && Boolean.TRUE.equals(originalTopic.isDefault())
+                && originalTopic.npcEmotion() == fallbackEmotion) {
+            return originalTopic;
+        }
+        if (candidates != null) {
+            Optional<TopicCandidate> matchedDefault = candidates.stream()
+                    .filter(Objects::nonNull)
+                    .filter(t -> t.placeCode() == placeCode
+                            && Boolean.TRUE.equals(t.isDefault())
+                            && t.npcEmotion() == fallbackEmotion)
+                    .findFirst();
+            if (matchedDefault.isPresent()) {
+                return matchedDefault.get();
+            }
+        }
+        TopicCandidate builtin = TopicRecommendationEngine.builtinDefault(placeCode);
+        return new TopicCandidate(
+                builtin.topicId(),
+                placeCode,
+                builtin.title(),
+                fallbackEmotion,
+                builtin.situation(),
+                builtin.targetSkill(),
+                Math.clamp(commLevel, 1, 3),
+                true
+        );
     }
 
     private DialogueDraftValidator.GeneratedDraftPayload callAndValidateTopicAndDraft(
@@ -490,9 +533,20 @@ public class DialogueSessionService {
                             req.selectedChoiceText() != null ? req.selectedChoiceText() : "",
                             req.isUnknown()
                     );
-                    String raw = CompletableFuture
-                            .supplyAsync(() -> fastRefineModel.chat(refinePrompt), aiAsyncExecutor)
-                            .get(REFINE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    Future<String> future = (aiAsyncExecutor instanceof ExecutorService es)
+                            ? es.submit(() -> fastRefineModel.chat(refinePrompt))
+                            : CompletableFuture.supplyAsync(() -> fastRefineModel.chat(refinePrompt), aiAsyncExecutor);
+                    String raw;
+                    try {
+                        raw = future.get(REFINE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        future.cancel(true);
+                        Thread.currentThread().interrupt();
+                        return;
+                    } catch (Exception ex) {
+                        future.cancel(true);
+                        throw ex;
+                    }
 
                     if (!outputGuardrail.validateRawText(raw).isSuccess()) {
                         return;

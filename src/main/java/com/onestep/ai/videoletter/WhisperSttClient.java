@@ -60,10 +60,6 @@ public class WhisperSttClient {
         this.jsonMapper = jsonMapper;
     }
 
-    public String transcribe(byte[] audioBytes, String filename, String mimeType, String promptHint) {
-        return transcribeWithResult(audioBytes, filename, mimeType, promptHint).text();
-    }
-
     public SttResult transcribeWithResult(byte[] audioBytes, String filename, String mimeType, String promptHint) {
         if (audioBytes == null || audioBytes.length == 0) {
             return SttResult.empty();

@@ -4,7 +4,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * Typecast TTS(ssfm-v30) 설정.
- * API 키 원문은 절대 로그나 응답으로 노출하지 않는다.
+ * API 키 원문은 절대 로그나 응답으로 노출하지 않으며, 오디오 포맷은 BE/FE 계약에 따라 MP3로 고정한다.
  */
 @ConfigurationProperties(prefix = "ai.tts.typecast")
 public record TypecastProperties(
@@ -12,7 +12,6 @@ public record TypecastProperties(
         String baseUrl,
         String model,
         String language,
-        String audioFormat,
         String defaultVoiceId,
         String minsuVoiceId,
         String jiyuVoiceId,
@@ -26,7 +25,6 @@ public record TypecastProperties(
         baseUrl = stripQuotes(baseUrl);
         model = stripQuotes(model);
         language = stripQuotes(language);
-        audioFormat = stripQuotes(audioFormat);
         defaultVoiceId = stripQuotes(defaultVoiceId);
         minsuVoiceId = stripQuotes(minsuVoiceId);
         jiyuVoiceId = stripQuotes(jiyuVoiceId);
@@ -39,9 +37,6 @@ public record TypecastProperties(
         }
         if (language == null || language.isBlank()) {
             language = "kor";
-        }
-        if (audioFormat == null || audioFormat.isBlank()) {
-            audioFormat = "mp3";
         }
         volume = clampIntOrDefault(volume, 0, 200, 100);
         audioPitch = clampIntOrDefault(audioPitch, -12, 12, 0);
@@ -85,7 +80,6 @@ public record TypecastProperties(
                 + ", baseUrl=" + baseUrl
                 + ", model=" + model
                 + ", language=" + language
-                + ", audioFormat=" + audioFormat
                 + ", defaultVoiceConfigured=" + isNonBlank(defaultVoiceId)
                 + ", minsuVoiceConfigured=" + isNonBlank(minsuVoiceId)
                 + ", jiyuVoiceConfigured=" + isNonBlank(jiyuVoiceId)

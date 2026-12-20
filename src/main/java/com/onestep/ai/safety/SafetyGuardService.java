@@ -8,6 +8,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,9 +94,11 @@ public class SafetyGuardService {
 
                 아동 발화: """ + text;
 
+        Future<String> future = (aiAsyncExecutor instanceof ExecutorService es)
+                ? es.submit(() -> fastRefineModel.chat(prompt))
+                : CompletableFuture.supplyAsync(() -> fastRefineModel.chat(prompt), aiAsyncExecutor);
         try {
-            String raw = CompletableFuture.supplyAsync(() -> fastRefineModel.chat(prompt), aiAsyncExecutor)
-                    .get(LLM_CLASSIFIER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            String raw = future.get(LLM_CLASSIFIER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(raw);
             JsonNode node = jsonMapper.readTree(cleaned);
             boolean risk = node.path("risk").asBoolean(false);
@@ -109,7 +113,13 @@ public class SafetyGuardService {
                     "LLM",
                     "LLM_SOFT_CUE"
             );
+        } catch (InterruptedException ex) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            log.warn("Soft-cue LLM safety classification interrupted: textLength={}", text.length());
+            return SafetyCheckResult.safe();
         } catch (Exception ex) {
+            future.cancel(true);
             log.warn("Soft-cue LLM safety classification skipped/failed: textLength={}, reason={}",
                     text.length(), ex.getClass().getSimpleName());
             return SafetyCheckResult.safe();

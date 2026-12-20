@@ -119,10 +119,11 @@ public class TypecastTtsClient implements TtsClient {
         try {
             return postSpeech(primaryPayload);
         } catch (HttpClientErrorException ex) {
+            int status = ex.getStatusCode().value();
             String preset = extractEmotionPreset(primaryPayload);
-            if (!"normal".equals(preset)) {
-                log.warn("[TypecastTts] 감정 프리셋 미지원(4xx) -> normal 프리셋 1회 재시도 (voiceId={}, preset={}, status={})",
-                        voiceId, preset, ex.getStatusCode().value());
+            if ((status == 400 || status == 422) && !"normal".equals(preset)) {
+                log.warn("[TypecastTts] 감정 프리셋 미지원({}) -> normal 프리셋 1회 재시도 (voiceId={}, preset={})",
+                        status, voiceId, preset);
                 Map<String, Object> normalPayload = buildRequestBody(text, voiceId, typecastProperties, emotion, true);
                 return postSpeech(normalPayload);
             }
@@ -202,7 +203,7 @@ public class TypecastTtsClient implements TtsClient {
                 "volume", props.volume(),
                 "audio_pitch", props.audioPitch(),
                 "audio_tempo", tempo,
-                "audio_format", props.audioFormat()
+                "audio_format", "mp3"
         );
 
         Map<String, Object> body = new LinkedHashMap<>();
