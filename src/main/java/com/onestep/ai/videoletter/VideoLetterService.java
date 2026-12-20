@@ -10,13 +10,17 @@ import com.onestep.ai.safety.SafetyGuardService;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -26,12 +30,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class VideoLetterService {
 
+    private static final Logger log = LoggerFactory.getLogger(VideoLetterService.class);
     private static final Map<EmotionType, List<String>> EMPATHY_KEYWORDS = Map.of(
-            EmotionType.HAPPY, List.of("축하", "기뻐", "기쁘", "좋겠", "멋지", "최고", "행복", "신나", "재밌", "즐거"),
-            EmotionType.SAD, List.of("괜찮", "속상", "힘내", "위로", "슬퍼", "슬프", "아쉽", "안아", "같이"),
-            EmotionType.ANGRY, List.of("속상", "차례", "지켜", "먼저", "화났", "화나", "사과", "줄서", "기다리"),
-            EmotionType.SURPRISED, List.of("놀랐", "놀라", "괜찮", "깜짝", "우와", "대박", "신기"),
-            EmotionType.NEUTRAL, List.of("쉬고", "천천히", "기다", "다음", "잠깐", "물", "쉬자", "괜찮")
+            EmotionType.HAPPY, List.of("축하", "기뻐", "기쁘", "좋겠", "좋아", "잘됐", "멋지", "최고", "행복", "신나", "재밌", "즐거", "맛있", "고마", "반가", "다행", "예쁘", "예뻐"),
+            EmotionType.SAD, List.of("괜찮", "속상", "힘내", "위로", "슬퍼", "슬프", "아쉽", "안아", "같이", "미안", "울지", "도와", "걱정", "아프", "아파", "토닥"),
+            EmotionType.ANGRY, List.of("속상", "차례", "지켜", "먼저", "화났", "화나", "사과", "줄서", "기다리", "안돼", "안되", "그만", "미안", "나빠", "나쁘", "짜증", "싫어", "양보"),
+            EmotionType.SURPRISED, List.of("놀랐", "놀라", "괜찮", "깜짝", "우와", "대박", "신기", "어머", "진짜", "정말", "무서", "조심", "다쳤", "다쳐"),
+            EmotionType.NEUTRAL, List.of("쉬고", "천천히", "기다", "다음", "잠깐", "물", "쉬자", "괜찮", "안녕", "그래", "알겠", "고마", "같이", "하자", "좋아", "잘가", "또봐")
     );
 
     private final GmsAiProperties properties;
@@ -43,6 +48,7 @@ public class VideoLetterService {
     private final SafetyGuardService safetyGuardService;
     private final VideoLetterPromptBuilder promptBuilder;
     private final VideoLetterResponseParser responseParser;
+    private final Executor aiAsyncExecutor;
 
     public VideoLetterService(
             GmsAiProperties properties,
@@ -53,7 +59,8 @@ public class VideoLetterService {
             VideoLetterSessionTracker sessionTracker,
             SafetyGuardService safetyGuardService,
             VideoLetterPromptBuilder promptBuilder,
-            VideoLetterResponseParser responseParser
+            VideoLetterResponseParser responseParser,
+            @Qualifier("aiAsyncExecutor") Executor aiAsyncExecutor
     ) {
         this.properties = properties;
         this.evalModel = evalModel;
@@ -64,6 +71,7 @@ public class VideoLetterService {
         this.safetyGuardService = safetyGuardService;
         this.promptBuilder = promptBuilder;
         this.responseParser = responseParser;
+        this.aiAsyncExecutor = aiAsyncExecutor;
     }
 
     public VideoLetterEvaluateResponse evaluate(VideoLetterEvaluateRequest request, byte[] uploadedAudioBytes) {
@@ -261,6 +269,10 @@ public class VideoLetterService {
         VideoLetterSessionTracker.SessionAttemptSummary summary =
                 sessionTracker.recordAttempt(req.sessionId(), attemptRecord);
 
+        log.info("[VideoLetter] 판정 완료: sessionId={}, attemptNo={}, target={}, detected={}, peakConf={}, exprOk={}, speechOk={}, success={}, reason={}, tier={}, fallback={}",
+                req.sessionId(), req.attemptNo(), req.targetEmotion(), req.detectedEmotion(),
+                clampedPeakConfidence, expressionOk, speechOk, isSuccess, failureReason, evalTier, isFallback);
+
         return new VideoLetterEvaluateResponse(
                 req.attemptNo(),
                 req.isGuided(),
@@ -317,21 +329,41 @@ public class VideoLetterService {
             return List.of(successClip);
         }
 
-        List<FeedbackAudioClip> clips = new ArrayList<>(2);
         if (!expressionOk && speechOk) {
             // ② 표정 X + 음성 O: [말 칭찬] + [부위별 표정 보정 캐시]
-            clips.add(coachingAudioCache.getSpeechOkPrefix(synthesize, npcName));
-            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName));
+            return synthesizePair(
+                    synthesize,
+                    () -> coachingAudioCache.getSpeechOkPrefix(synthesize, npcName),
+                    () -> coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName)
+            );
         } else if (expressionOk) {
             // ③ 표정 O + 음성 X: 1차 비스포일러 재도전 힌트 / 2차+ 모범 발화 힌트
-            clips.add(coachingAudioCache.getExpressionOkPrefix(synthesize, npcName));
-            clips.add(resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer));
+            return synthesizePair(
+                    synthesize,
+                    () -> coachingAudioCache.getExpressionOkPrefix(synthesize, npcName),
+                    () -> resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer)
+            );
         } else {
             // ④ 표정 X + 음성 X: [부위별 표정 보정] + [1차 비스포일러 또는 2차+ 모범 발화 힌트]
-            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName));
-            clips.add(resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer));
+            return synthesizePair(
+                    synthesize,
+                    () -> coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName),
+                    () -> resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer)
+            );
         }
-        return List.copyOf(clips);
+    }
+
+    private List<FeedbackAudioClip> synthesizePair(
+            boolean synthesize,
+            Supplier<FeedbackAudioClip> first,
+            Supplier<FeedbackAudioClip> second
+    ) {
+        if (!synthesize) {
+            return List.of(first.get(), second.get());
+        }
+        CompletableFuture<FeedbackAudioClip> f1 = CompletableFuture.supplyAsync(first, aiAsyncExecutor);
+        CompletableFuture<FeedbackAudioClip> f2 = CompletableFuture.supplyAsync(second, aiAsyncExecutor);
+        return List.of(f1.join(), f2.join());
     }
 
     private FeedbackAudioClip resolveSpeechFeedbackClip(
@@ -491,7 +523,7 @@ public class VideoLetterService {
         }
         Double conf = req.peakConfidence() != null ? req.peakConfidence() : req.confidence();
         if (req.detectedEmotion() != null && req.detectedEmotion() == req.targetEmotion()) {
-            return conf == null || conf >= 0.55;
+            return conf == null || conf >= 0.50;
         }
         return false;
     }

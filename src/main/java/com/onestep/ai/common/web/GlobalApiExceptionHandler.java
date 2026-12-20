@@ -28,6 +28,7 @@ public class GlobalApiExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiErrorResponse> handleNotReadable(HttpMessageNotReadableException ex) {
+        log.warn("[AI Server] 요청 JSON 파싱 실패(400): {}", ex.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(new ApiErrorResponse(400, "BAD_REQUEST", "요청 JSON 형식 또는 코드값이 올바르지 않습니다."));
     }

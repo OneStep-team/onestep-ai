@@ -55,12 +55,16 @@ await ai.startHandsFreeSession({
   commLevel: child.commLevel,  // 1 | 2 | 3
   targetEmotion: topic.npcEmotion,
   npcSide: 'LEFT',             // 화면 내 NPC 위치: LEFT | RIGHT | TOP | BOTTOM | CENTER
+  coachingPack,                // GET /api/game/sessions/{sessionId}/coaching-pack (실시간 하단 피드백 음성 재생용)
+  liveVoiceCoaching: true,     // 2초 유지 시 Typecast 클립 우선 재생, 없으면 ko-KR speechSynthesis 폴백
   onFrame: (m) => { /* m.detectedEmotion, m.confidence, m.eyeContactRatio, m.exceptionType */ },
   onVolume: (v) => { /* 0~1 마이크 음량 게이지 */ },
-  onAutoSpeechEnded: async ({ metrics, audioBlob }) => {
-    // metrics + audioBlob을 FormData('metadata', 'audio')로 BE 전달 (원본 영상 전송 금지)
+  onAutoSpeechEnded: async ({ metrics, audioBlob, audioFilename }) => {
+    // metrics + audioBlob을 FormData('metadata', 'audio', audioFilename || 'speech.webm')로 BE 전달 (원본 영상 전송 금지)
     if (res.feedbackAudios?.length) {
       await ai.playFeedbackAudioSequence(res.feedbackAudios, 0.45); // 재생 중 VAD 자동 일시정지
+    } else if (res.npcReaction) {
+      await ai.speakFeedback(res.npcReaction, { volume: 0.45 });
     }
     if (res.showModelAnswer) {
       // 2차 실패 또는 NO_RESPONSE 시: res.modelAnswerExpressionGuide, res.modelAnswerSpeech 노출

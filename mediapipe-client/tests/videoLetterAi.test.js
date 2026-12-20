@@ -848,3 +848,322 @@ test('이전 세션 콜백이 늦게 끝나도 새 세션을 덮어쓰지 않으
     globalThis.Blob = origBlob;
   }
 });
+
+test('실시간 하단 피드백 음성 코칭: Typecast 클립 우선 재생, 에코 차단, 쿨다운/상한, speechSynthesis 폴백 및 audioFilename 반환', async () => {
+  const origPerf = globalThis.performance;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origAudioContext = globalThis.AudioContext;
+  const origMediaRecorder = globalThis.MediaRecorder;
+  const origBlob = globalThis.Blob;
+  const origAudio = globalThis.Audio;
+  const origSpeechSynthesis = globalThis.speechSynthesis;
+  const origUtterance = globalThis.SpeechSynthesisUtterance;
+
+  let nowMs = 0;
+  let nextTick = null;
+  let rmsSample = 0.002;
+  let seq = 0;
+  let speechStartCount = 0;
+  let endedPayload = null;
+  const playedAudios = [];
+  const spokenUtterances = [];
+  let cancelCalls = 0;
+  let finishCurrentAudio = null;
+
+  globalThis.performance = { now: () => nowMs };
+  globalThis.requestAnimationFrame = (fn) => {
+    nextTick = fn;
+    return ++seq;
+  };
+  globalThis.cancelAnimationFrame = () => {
+    nextTick = null;
+  };
+  globalThis.AudioContext = class {
+    constructor() {
+      this.state = 'running';
+    }
+    createMediaStreamSource() {
+      return { connect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 8,
+        getFloatTimeDomainData(buf) {
+          buf.fill(rmsSample);
+        }
+      };
+    }
+    async close() {
+      this.state = 'closed';
+    }
+  };
+  globalThis.MediaRecorder = class {
+    constructor() {
+      this.state = 'inactive';
+      this.mimeType = 'audio/mp4';
+      this.ondataavailable = null;
+      this.onstop = null;
+    }
+    start() {
+      this.state = 'recording';
+      if (this.ondataavailable) {
+        this.ondataavailable({ data: { size: 12, tag: 'MP4_CHUNK' } });
+      }
+    }
+    stop() {
+      this.state = 'inactive';
+      if (this.onstop) {
+        this.onstop();
+      }
+    }
+  };
+  globalThis.Blob = class {
+    constructor(parts, opts) {
+      this.parts = parts;
+      this.type = opts?.type;
+      this.size = parts.reduce((acc, p) => acc + (p.size || 0), 0);
+    }
+  };
+  globalThis.Audio = class {
+    constructor(src) {
+      this.src = src;
+      this.volume = 1;
+      this.onended = null;
+      this.onerror = null;
+      this.paused = false;
+      playedAudios.push(this);
+    }
+    pause() {
+      this.paused = true;
+    }
+    play() {
+      finishCurrentAudio = () => {
+        if (this.onended) {
+          this.onended();
+        }
+      };
+      return Promise.resolve();
+    }
+  };
+  globalThis.SpeechSynthesisUtterance = class {
+    constructor(text) {
+      this.text = text;
+      this.lang = '';
+      this.volume = 1;
+      this.rate = 1;
+      this.pitch = 1;
+      this.onend = null;
+      this.onerror = null;
+    }
+  };
+  globalThis.speechSynthesis = {
+    speak(u) {
+      spokenUtterances.push(u);
+      if (u.onend) {
+        u.onend();
+      }
+    },
+    cancel() {
+      cancelCalls++;
+    }
+  };
+
+  try {
+    const ai = useVideoLetterAi();
+    const videoEl = { readyState: 2, currentTime: 0 };
+    const neutralLandmarker = {
+      detectForVideo: () => ({
+        faceLandmarks: [[{ x: 0.5, y: 0.5 }, { x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }]],
+        faceBlendshapes: [{ categories: [{ categoryName: 'mouthSmileLeft', score: 0.05 }, { categoryName: 'mouthSmileRight', score: 0.05 }] }]
+      })
+    };
+
+    const coachingPack = [
+      {
+        kind: 'EXPRESSION_COACHING',
+        text: '입꼬리를 살짝 위로 올려서 활짝 웃어 볼까?',
+        audioBase64: 'U1VCU0NSSVBU',
+        mimeType: 'audio/mpeg'
+      }
+    ];
+
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: {},
+      landmarker: neutralLandmarker,
+      commLevel: 3,
+      targetEmotion: 'HAPPY',
+      coachingPack,
+      liveVoiceCoaching: true,
+      liveCoachingHoldMs: 2000,
+      liveCoachingCooldownMs: 4000,
+      liveCoachingMaxPerTurn: 1,
+      liveCoachingVolume: 0.8,
+      onSpeechStarted: () => {
+        speechStartCount++;
+      },
+      onAutoSpeechEnded: (payload) => {
+        endedPayload = payload;
+        return { finished: true };
+      }
+    });
+
+    // 1) ambient 보정 -> LISTENING 진입
+    for (const t of [0, 600]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+
+    // 2) 잘못된 표정(무표정)을 2초 이상 유지 -> Typecast coachingPack 클립 자동 재생
+    nowMs = 1000;
+    videoEl.currentTime = 1.0;
+    await nextTick();
+    assert.equal(playedAudios.length, 0);
+
+    nowMs = 3200;
+    videoEl.currentTime = 3.2;
+    await nextTick();
+    assert.equal(playedAudios.length, 1);
+    assert.equal(playedAudios[0].volume, 0.5);
+    assert.ok(playedAudios[0].src.includes('U1VCU0NSSVBU'));
+
+    // 3) 재생 중 큰 에코 소리(0.25)가 들어와도 VAD 발화 시작되지 않음
+    rmsSample = 0.25;
+    nowMs = 3400;
+    videoEl.currentTime = 3.4;
+    await nextTick();
+    nowMs = 3800;
+    videoEl.currentTime = 3.8;
+    await nextTick();
+    assert.equal(speechStartCount, 0);
+
+    // 4) 재생 종료 후 쿨다운(4s) 경과 후에도 상한(1회) 때문에 다시 재생되지 않음
+    finishCurrentAudio();
+    await Promise.resolve();
+    await Promise.resolve();
+    rmsSample = 0.002;
+    nowMs = 4500;
+    videoEl.currentTime = 4.5;
+    await nextTick();
+    nowMs = 7500;
+    videoEl.currentTime = 7.5;
+    await nextTick();
+    assert.equal(playedAudios.length, 1);
+
+    // 5) 발화 종료 -> audioFilename 이 audio/mp4 기준 speech.mp4 로 반환됨
+    rmsSample = 0.14;
+    for (const t of [7600, 7900]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+    rmsSample = 0.002;
+    nowMs = 8000;
+    videoEl.currentTime = 8.0;
+    await nextTick();
+    nowMs = 11200;
+    videoEl.currentTime = 11.2;
+    await nextTick();
+    assert.ok(endedPayload);
+    assert.equal(endedPayload.audioFilename, 'speech.mp4');
+
+    // 6) coachingPack에 없는 문구는 speechSynthesis ko-KR 폴백(볼륨 <= 0.5)으로 읽음
+    const spoke = await ai.speakFeedback('두 눈을 동그랗게 떠 볼까?', { volume: 0.9 });
+    assert.equal(spoke, true);
+    assert.equal(spokenUtterances.length, 1);
+    assert.equal(spokenUtterances[0].lang, 'ko-KR');
+    assert.equal(spokenUtterances[0].volume, 0.5);
+
+    // 7) playFeedbackAudioSequence에 audioBase64가 없고 text만 있을 때도 speechSynthesis 폴백
+    await ai.playFeedbackAudioSequence([{ text: '좋아, 다시 해 볼까?', audioBase64: null }], 0.45);
+    assert.equal(spokenUtterances.length, 2);
+    assert.equal(spokenUtterances[1].volume, 0.45);
+    assert.ok(cancelCalls >= 2);
+
+    // 8) stopCall() 호출 시 speechSynthesis.cancel() 및 활성 오디오 정리
+    const cancelsBeforeStop = cancelCalls;
+    await ai.stopCall();
+    assert.ok(cancelCalls > cancelsBeforeStop);
+  } finally {
+    globalThis.performance = origPerf;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.AudioContext = origAudioContext;
+    globalThis.MediaRecorder = origMediaRecorder;
+    globalThis.Blob = origBlob;
+    globalThis.Audio = origAudio;
+    globalThis.speechSynthesis = origSpeechSynthesis;
+    globalThis.SpeechSynthesisUtterance = origUtterance;
+  }
+});
+
+test('실측 웹캠 스케일 5감정 보정(슬픔/화남/놀람/살짝 웃음)과 말하기 중 놀람 오인 차단 검증', () => {
+  const sad = classifyBlendshapes({ mouthFrownLeft: 0.28, mouthFrownRight: 0.28, browInnerUp: 0.30, mouthShrugLower: 0.20 });
+  assert.equal(sad.detectedEmotion, 'SAD');
+  assert.ok(sad.confidence >= 0.50, `SAD confidence=${sad.confidence}`);
+
+  const angry = classifyBlendshapes({ browDownLeft: 0.36, browDownRight: 0.36, mouthPressLeft: 0.20, mouthPressRight: 0.20, eyeSquintLeft: 0.15, eyeSquintRight: 0.15, noseSneerLeft: 0, noseSneerRight: 0 });
+  assert.equal(angry.detectedEmotion, 'ANGRY');
+  assert.ok(angry.confidence >= 0.50, `ANGRY confidence=${angry.confidence}`);
+
+  const surprised = classifyBlendshapes({ jawOpen: 0.40, browOuterUpLeft: 0.32, browOuterUpRight: 0.32, eyeWideLeft: 0.12, eyeWideRight: 0.12 });
+  assert.equal(surprised.detectedEmotion, 'SURPRISED');
+  assert.ok(surprised.confidence >= 0.50, `SURPRISED confidence=${surprised.confidence}`);
+
+  const talking = classifyBlendshapes({ jawOpen: 0.50, browOuterUpLeft: 0.05, browOuterUpRight: 0.05, eyeWideLeft: 0.05, eyeWideRight: 0.05 });
+  assert.equal(talking.detectedEmotion, 'NEUTRAL');
+
+  // 실시간 화면(pushFrame)에서 isExpressionOk === true면 summarize에서도 동일하게 통과
+  const tracker = createSessionTracker({ targetEmotion: 'HAPPY', npcSide: 'LEFT', mirrorX: true });
+  const landmarks = createMockLandmarks({ gazeX: 0.35, mirrorX: true });
+  let liveMatchedCount = 0;
+  for (let ms = 0; ms <= 600; ms += 100) {
+    const res = tracker.pushFrame({
+      timestampMs: ms,
+      faceDetected: true,
+      blendshapes: { mouthSmileLeft: 0.45, mouthSmileRight: 0.45, cheekSquintLeft: 0.20, cheekSquintRight: 0.20 },
+      landmarks
+    });
+    if (res.isExpressionOk) {
+      liveMatchedCount++;
+    }
+  }
+  assert.ok(liveMatchedCount >= 5);
+  const summary = tracker.summarize({ audioDetected: true });
+  assert.equal(summary.isExpressionOk, true);
+  assert.equal(summary.detectedEmotion, 'HAPPY');
+  assert.ok(summary.peakConfidence >= 0.50);
+});
+
+test('발화 종료 후 3.5초 침묵 대기 중 표정을 풀어도 최종 표정 판정이 희석되지 않는다', () => {
+  const tracker = createSessionTracker({ targetEmotion: 'HAPPY', npcSide: 'LEFT', mirrorX: true, preSpeechBufferMs: 2000 });
+  const landmarks = createMockLandmarks({ gazeX: 0.35, mirrorX: true });
+
+  // 발화 중(0~1500ms): 웃음
+  tracker.markSpeechStart(0);
+  for (let ms = 0; ms <= 1500; ms += 150) {
+    tracker.pushFrame({
+      timestampMs: ms,
+      faceDetected: true,
+      blendshapes: { mouthSmileLeft: 0.72, mouthSmileRight: 0.72, cheekSquintLeft: 0.45, cheekSquintRight: 0.45 },
+      landmarks
+    });
+  }
+  tracker.markSpeechActive(1500);
+
+  // 발화 끝난 뒤 3.5초 침묵 대기(1650~5000ms): 무표정
+  for (let ms = 1650; ms <= 5000; ms += 150) {
+    tracker.pushFrame({
+      timestampMs: ms,
+      faceDetected: true,
+      blendshapes: { mouthSmileLeft: 0.02, mouthSmileRight: 0.02 },
+      landmarks
+    });
+  }
+
+  const summary = tracker.summarize({ audioDetected: true });
+  assert.equal(summary.isExpressionOk, true);
+  assert.ok(summary.targetMatchRatio >= 50, `targetMatchRatio=${summary.targetMatchRatio}`);
+});

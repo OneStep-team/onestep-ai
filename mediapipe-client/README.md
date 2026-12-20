@@ -41,18 +41,23 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
      targetEmotion: topic.npcEmotion,
      npcSide: 'LEFT',
      continuous: true,
+     coachingPack, // GET /api/game/sessions/{sessionId}/coaching-pack 응답 (실시간 하단 피드백 음성 재생용)
+     liveVoiceCoaching: true, // 표정/얼굴 이탈 2초 유지 시 Typecast 코칭 음성 자동 재생 (없으면 ko-KR speechSynthesis 폴백)
      onTurnStateChange: (state) => {
        // 'CALIBRATING' | 'LISTENING' | 'SPEAKING' | 'EVALUATING' | 'FEEDBACK' | 'ENDED'
      },
      onFrame: (m) => { /* 실시간 표정/눈맞춤 배지 및 얼굴 이탈 안내 */ },
      onVolume: (v) => { /* 음량 게이지(0~1) 표시 */ },
-     onAutoSpeechEnded: async ({ metrics, audioBlob }) => {
+     onAutoSpeechEnded: async ({ metrics, audioBlob, audioFilename }) => {
+       // formData.append('audio', audioBlob, audioFilename || 'speech.webm')로 전송해야 Whisper 확장자 오류 방지
        // metrics에 peakConfidence, targetMatchRatio, targetMatchedDurationMs,
        // eyeContactRatio, facePresenceRatio, maxNoFaceGapMs, emotionScores,
        // speechStartLatencyMs, speechDurationMs, avgVoiceRms, lowVolumeDetected 포함
        // → BE POST /evaluate-audio 호출 후 feedbackAudios[] 50% 이하 순차 재생
        if (evalResult.feedbackAudios?.length) {
          await ai.playFeedbackAudioSequence(evalResult.feedbackAudios, 0.45);
+       } else if (evalResult.npcReaction) {
+         await ai.speakFeedback(evalResult.npcReaction, { volume: 0.45 });
        }
        // Spring의 attemptNo는 무응답·얼굴 미인식을 포함한 전체 순번이므로 attemptNo >= 3으로 판단하지 않고 evalResult.finished를 사용
        return { finished: Boolean(evalResult.finished) };

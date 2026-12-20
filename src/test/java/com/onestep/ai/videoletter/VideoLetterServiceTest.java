@@ -26,15 +26,23 @@ import com.onestep.ai.safety.RuleBasedSafetyDetector;
 import com.onestep.ai.safety.SafetyGuardService;
 import com.onestep.ai.safety.StabilizingMessageCatalog;
 import com.onestep.ai.topic.TopicCandidate;
+import com.sun.net.httpserver.HttpServer;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
 class VideoLetterServiceTest {
@@ -89,7 +97,8 @@ class VideoLetterServiceTest {
                 tracker,
                 safetyGuardService,
                 new VideoLetterPromptBuilder(),
-                new VideoLetterResponseParser(outputGuardrail, jsonMapper)
+                new VideoLetterResponseParser(outputGuardrail, jsonMapper),
+                executor
         );
         return new TestBundle(service, audioCache, tracker, draftCache);
     }
@@ -422,5 +431,126 @@ class VideoLetterServiceTest {
         );
         assertThat(prepHaneul.greetingText()).startsWith("하늘아,").contains("지민이야!");
         assertThat(prepHaneul.successText()).contains("하늘아!");
+    }
+
+    @Test
+    void normalizesBrowserFilenamesMimeTypesAndMagicBytesForWhisper() {
+        // 1) 확장자 없는 "blob" + codec 포함 MIME -> blob.webm + audio/webm
+        byte[] blobPayload = WhisperSttClient.buildMultipartPayload(
+                "b1", "SYNTHETIC".getBytes(StandardCharsets.UTF_8), "blob", "audio/webm;codecs=opus", "whisper-1", null
+        );
+        String blobText = new String(blobPayload, StandardCharsets.UTF_8);
+        assertThat(blobText)
+                .contains("name=\"file\"; filename=\"blob.webm\"")
+                .contains("Content-Type: audio/webm\r\n");
+
+        // 2) Safari MP4 매직바이트 + 잘못된 .webm 확장자 -> speech.mp4 + audio/mp4
+        byte[] mp4Bytes = new byte[] {
+                0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x00, 0x00
+        };
+        byte[] mp4Payload = WhisperSttClient.buildMultipartPayload(
+                "b2", mp4Bytes, "speech.webm", "audio/webm;codecs=opus", "whisper-1", null
+        );
+        String mp4Text = new String(mp4Payload, StandardCharsets.ISO_8859_1);
+        assertThat(mp4Text)
+                .contains("name=\"file\"; filename=\"speech.mp4\"")
+                .contains("Content-Type: audio/mp4\r\n");
+
+        // 3) WebM 매직바이트 + "blob" -> blob.webm + audio/webm
+        byte[] webmBytes = new byte[] { 0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x00, 0x00, 0x00 };
+        byte[] webmPayload = WhisperSttClient.buildMultipartPayload(
+                "b3", webmBytes, "blob", "application/octet-stream", "whisper-1", null
+        );
+        String webmText = new String(webmPayload, StandardCharsets.ISO_8859_1);
+        assertThat(webmText)
+                .contains("name=\"file\"; filename=\"blob.webm\"")
+                .contains("Content-Type: audio/webm\r\n");
+    }
+
+    @Test
+    void treatsWhisperTooShortAudioAsEmptyAndUnauthorizedAsFailed() throws IOException {
+        AtomicInteger statusToReturn = new AtomicInteger(400);
+        String[] bodyToReturn = { "{\"error\":{\"message\":\"Audio file is too short. Minimum audio length is 0.1 seconds.\"}}" };
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/audio/transcriptions", exchange -> {
+            byte[] resp = bodyToReturn[0].getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(statusToReturn.get(), resp.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+        server.start();
+        try {
+            GmsAiProperties props = new GmsAiProperties(
+                    "dummy-key", "http://127.0.0.1:" + server.getAddress().getPort(),
+                    null, null, null, null, "whisper-1", null, 5, 60, false, false
+            );
+            RestClient client = RestClient.create(props.baseUrl());
+            WhisperSttClient stt = new WhisperSttClient(
+                    client, props, Executors.newVirtualThreadPerTaskExecutor(), JsonMapper.builder().build()
+            );
+
+            WhisperSttClient.SttResult tooShort = stt.transcribeWithResult(
+                    "SHORT".getBytes(StandardCharsets.UTF_8), "blob", "audio/webm;codecs=opus", null
+            );
+            assertThat(tooShort.failed()).isFalse();
+            assertThat(tooShort.text()).isEmpty();
+
+            statusToReturn.set(401);
+            bodyToReturn[0] = "{\"error\":{\"message\":\"Invalid API key\"}}";
+            WhisperSttClient.SttResult unauthorized = stt.transcribeWithResult(
+                    "AUDIO".getBytes(StandardCharsets.UTF_8), "blob", "audio/webm", null
+            );
+            assertThat(unauthorized.failed()).isTrue();
+            assertThat(unauthorized.errorReason()).contains("401");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void synthesizesFailureFeedbackClipPairInParallel() {
+        ChatModel evalModel = mock(ChatModel.class);
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        TtsClient ttsClient = mock(TtsClient.class);
+        when(ttsClient.voiceKeyFor(any())).thenReturn("default");
+
+        CountDownLatch bothEntered = new CountDownLatch(2);
+        when(ttsClient.synthesizeFriendlyFeedback(anyString(), any(), any())).thenAnswer(inv -> {
+            bothEntered.countDown();
+            boolean parallelOk = bothEntered.await(2, TimeUnit.SECONDS);
+            assertThat(parallelOk).as("2개의 실패 코칭 TTS 클립이 병렬 실행되어야 함").isTrue();
+            return Optional.of(("MP3_" + inv.getArgument(0)).getBytes(StandardCharsets.UTF_8));
+        });
+
+        TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
+        VideoLetterEvaluateResponse resp = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                94L, 1, false, "민수", PlaceCode.PLAYGROUND, 2, EmotionType.ANGRY,
+                "미끄럼틀 새치기", "친구가 새치기함", "함께 화내주기",
+                EmotionType.NEUTRAL, 0.65, 70.0, false, ExpressionCue.FURROW_BROWS, null,
+                "아무 말이나 해보자", null, null, null, true, 0.65, 10.0
+        ), null);
+
+        assertThat(resp.feedbackAudios()).extracting(FeedbackAudioClip::kind)
+                .containsExactly("EXPRESSION_COACHING", "SPEECH_RETRY_NUDGE");
+        assertThat(resp.feedbackAudios()).allSatisfy(clip -> assertThat(clip.audioBase64()).isNotBlank());
+    }
+
+    @Test
+    void matchesExpandedNaturalChildEmpathyKeywordsAndPreservesTier2LlmPath() {
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.HAPPY, "와 맛있겠다 나도 좋아!", null, false))
+                .contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SAD, "울지 마 내가 도와줄게", null, false))
+                .contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "새치기하면 안 돼 사과해", null, false))
+                .contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SURPRISED, "어머 진짜 조심해", null, false))
+                .contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "안녕 같이 하자", null, false))
+                .contains(true);
+        // Tier-2 LLM 테스트 문구는 키워드 룰에서 걸리지 않아야 함
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.HAPPY, "오늘 딸기 크림 진짜 달콤해 보여", null, false))
+                .isEmpty();
     }
 }

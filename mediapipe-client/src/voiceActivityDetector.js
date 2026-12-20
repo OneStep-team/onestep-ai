@@ -65,12 +65,12 @@ export function createVoiceActivityDetector({
   return {
     pushSample({ timestampMs = Date.now(), rms = 0, isNpcSpeaking = false } = {}) {
       if (state === 'ENDED' || state === 'NO_RESPONSE') {
-        return { state, event: null, threshold };
+        return { state, event: null, threshold, activeVoice: false };
       }
 
       if (isNpcSpeaking) {
         lastMs = timestampMs;
-        return { state: 'PAUSED_NPC_SPEAKING', event: null, threshold };
+        return { state: 'PAUSED_NPC_SPEAKING', event: null, threshold, activeVoice: false };
       }
 
       if (startMs === null) {
@@ -89,7 +89,7 @@ export function createVoiceActivityDetector({
           state = 'LISTENING';
           listenStartMs = timestampMs;
         }
-        return { state, event: null, threshold };
+        return { state, event: null, threshold, activeVoice: false };
       }
 
       const activeVoice = rms >= threshold;
@@ -107,16 +107,16 @@ export function createVoiceActivityDetector({
             continuousSilenceMs = 0;
             speechStartLatencyMs = Math.max(0, Math.round(activeListenElapsedMs));
             speechDurationMs = speechAccumMs;
-            return { state, event: 'SPEECH_STARTED', threshold };
+            return { state, event: 'SPEECH_STARTED', threshold, activeVoice: true };
           }
         } else {
           speechAccumMs = 0;
           if (listenStartMs !== null && activeListenElapsedMs >= timings.noResponseThresholdMs) {
             state = 'NO_RESPONSE';
-            return { state, event: 'NO_RESPONSE', threshold };
+            return { state, event: 'NO_RESPONSE', threshold, activeVoice: false };
           }
         }
-        return { state, event: null, threshold };
+        return { state, event: null, threshold, activeVoice };
       }
 
       // SPEAKING 상태: 침묵이 vadSilenceEndMs 이상 지속되면 발화 종료 판정 기점 트리거
@@ -127,10 +127,10 @@ export function createVoiceActivityDetector({
         continuousSilenceMs += deltaMs;
         if (continuousSilenceMs >= timings.vadSilenceEndMs) {
           state = 'ENDED';
-          return { state, event: 'SPEECH_ENDED', threshold };
+          return { state, event: 'SPEECH_ENDED', threshold, activeVoice: false };
         }
       }
-      return { state, event: null, threshold };
+      return { state, event: null, threshold, activeVoice };
     },
 
     reset() {

@@ -184,4 +184,43 @@ class VideoLetterControllerTest {
         assertThat(entity.getBody()).isNotNull();
         assertThat(entity.getBody().isSuccess()).isTrue();
     }
+
+    @Test
+    void acceptsBlankAndUnknownExpressionCueWithout400Error() {
+        RestClient client = RestClient.create("http://localhost:" + port);
+        for (String cueJson : new String[] { "\"\"", "\"UNKNOWN_VALUE\"" }) {
+            String rawJson = """
+                    {
+                      "sessionId": 113,
+                      "attemptNo": 1,
+                      "isGuided": false,
+                      "npcName": "지유",
+                      "placeCode": "BAKERY",
+                      "commLevel": 2,
+                      "targetEmotion": "HAPPY",
+                      "topicTitle": "생일 케이크 사는 날",
+                      "topicSituation": "지유 생일이라 기쁜 날",
+                      "targetSkill": "감정 공감",
+                      "detectedEmotion": "NEUTRAL",
+                      "confidence": 0.70,
+                      "eyeContactRatio": 70.0,
+                      "isExpressionOk": false,
+                      "expressionCue": %s,
+                      "speechText": "생일 축하해",
+                      "includeTtsAudio": false
+                    }
+                    """.formatted(cueJson);
+
+            ResponseEntity<VideoLetterEvaluateResponse> entity = client.post()
+                    .uri("/api/ai/video-letter/evaluate")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(rawJson)
+                    .retrieve()
+                    .toEntity(VideoLetterEvaluateResponse.class);
+
+            assertThat(entity.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(entity.getBody()).isNotNull();
+            assertThat(entity.getBody().failureReason()).isEqualTo(VideoLetterFailureReason.EXPRESSION_MISMATCH);
+        }
+    }
 }

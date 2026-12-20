@@ -55,40 +55,117 @@ export function calibrateNeutralBaseline(samples = []) {
   }
   const baseline = {};
   for (const [k, total] of Object.entries(sums)) {
-    // 과도한 보정 방지를 위해 최대 0.35까지 중립 오프셋으로 인정
-    baseline[k] = Math.min(0.35, total / validCount);
+    // 과도한 보정 방지를 위해 최대 0.25까지 중립 오프셋으로 인정
+    baseline[k] = Math.min(0.25, total / validCount);
   }
   return baseline;
 }
 
 /**
+ * 자동 중립 보정 시 의도적 표정(웃음/찡그림/입 벌림)이 섞이지 않도록 평상시 프레임인지 판별한다.
+ */
+export function isRestingNeutralFrame(rawBlendshapes) {
+  const raw = normalizeBlendshapes(rawBlendshapes);
+  const smile = avg(raw.mouthSmileLeft || 0, raw.mouthSmileRight || 0);
+  const browDown = avg(raw.browDownLeft || 0, raw.browDownRight || 0);
+  const mouthFrown = avg(raw.mouthFrownLeft || 0, raw.mouthFrownRight || 0);
+  const browInnerUp = raw.browInnerUp || 0;
+  const jawOpen = raw.jawOpen || 0;
+  return (
+    smile < 0.32 &&
+    browDown < 0.32 &&
+    jawOpen < 0.32 &&
+    mouthFrown < 0.30 &&
+    browInnerUp < 0.32
+  );
+}
+
+/**
+ * 1위/2위 감정 점수 차이(마진)를 반영해 캘리브레이션된 0~1 신뢰도를 계산한다.
+ */
+export function computeCalibratedConfidence(detectedEmotion, scores = {}) {
+  const winner = scores[detectedEmotion] || 0;
+  let second = 0;
+  for (const emotion of EMOTIONS) {
+    if (emotion !== detectedEmotion) {
+      second = Math.max(second, scores[emotion] || 0);
+    }
+  }
+  const margin = Math.max(0, winner - second);
+  if (detectedEmotion === 'NEUTRAL') {
+    return round3(Math.min(0.96, Math.max(0.45, winner + 0.25)));
+  }
+  return round3(Math.min(0.99, Math.max(0.40, 0.42 + winner * 0.45 + margin * 0.25)));
+}
+
+/**
  * ARKit 52 blendshape 점수에서 5감정 점수와 최종 판정 감정·신뢰도를 계산한다.
+ * 실제 웹캠 MediaPipe 출력 스케일 편차(HAPPY >> SAD/ANGRY/SURPRISED)를 감정별 게인으로 보정한다.
  */
 export function classifyBlendshapes(rawBlendshapes, neutralBaseline = {}) {
   const raw = normalizeBlendshapes(rawBlendshapes);
-  const b = (name) => Math.max(0, (raw[name] || 0) - (neutralBaseline[name] || 0) * 0.6);
+  const b = (name) => Math.max(0, (raw[name] || 0) - (neutralBaseline[name] || 0) * 0.55);
 
   const smile = avg(b('mouthSmileLeft'), b('mouthSmileRight'));
+  const smileMax = Math.max(b('mouthSmileLeft'), b('mouthSmileRight'));
+  const smileSignal = smile * 0.75 + smileMax * 0.25;
   const cheekSquint = avg(b('cheekSquintLeft'), b('cheekSquintRight'));
 
   const browInnerUp = b('browInnerUp');
+  const browOuterUp = avg(b('browOuterUpLeft'), b('browOuterUpRight'));
+  const browUpMax = Math.max(browInnerUp, browOuterUp);
+
   const mouthFrown = avg(b('mouthFrownLeft'), b('mouthFrownRight'));
+  const mouthFrownMax = Math.max(b('mouthFrownLeft'), b('mouthFrownRight'));
+  const mouthFrownSignal = mouthFrown * 0.70 + mouthFrownMax * 0.30;
+  const mouthShrugLower = b('mouthShrugLower');
+  const mouthShrugUpper = b('mouthShrugUpper');
+  const mouthPucker = b('mouthPucker');
 
   const browDown = avg(b('browDownLeft'), b('browDownRight'));
+  const browDownMax = Math.max(b('browDownLeft'), b('browDownRight'));
+  const browDownSignal = browDown * 0.70 + browDownMax * 0.30;
   const mouthPress = avg(b('mouthPressLeft'), b('mouthPressRight'));
   const noseSneer = avg(b('noseSneerLeft'), b('noseSneerRight'));
+  const eyeSquint = avg(b('eyeSquintLeft'), b('eyeSquintRight'));
+  const jawForward = b('jawForward');
 
   const jawOpen = b('jawOpen');
+  const mouthFunnel = b('mouthFunnel');
   const eyeWide = avg(b('eyeWideLeft'), b('eyeWideRight'));
-  const browOuterUp = avg(b('browOuterUpLeft'), b('browOuterUpRight'));
+  const eyeWideMax = Math.max(b('eyeWideLeft'), b('eyeWideRight'));
+  const eyeWideSignal = eyeWide * 0.70 + eyeWideMax * 0.30;
 
-  const happyScore = clamp01(smile * 0.72 + cheekSquint * 0.28);
-  const sadScore = clamp01(mouthFrown * 0.60 + browInnerUp * 0.40 - smile * 0.25);
-  const angryScore = clamp01(browDown * 0.55 + mouthPress * 0.25 + noseSneer * 0.20 - smile * 0.25);
-  const surprisedScore = clamp01(jawOpen * 0.45 + eyeWide * 0.35 + avg(browInnerUp, browOuterUp) * 0.20);
+  const happyScore = clamp01(
+    (smileSignal * 0.80 + cheekSquint * 0.28 - browDownSignal * 0.22 - mouthFrownSignal * 0.25) * 1.15
+  );
+
+  const sadMouth = Math.max(
+    mouthFrownSignal,
+    mouthFrownSignal * 0.70 + mouthShrugLower * 0.55 + mouthPucker * 0.25
+  );
+  const sadCombo = sadMouth * 0.55 + browInnerUp * 0.50 + Math.max(sadMouth, browInnerUp) * 0.25;
+  const sadScore = clamp01(
+    (sadCombo - smileSignal * 0.35 - browDownSignal * 0.25 - jawOpen * 0.30) * 1.45
+  );
+
+  const angryMouth = Math.max(mouthPress, mouthFrownSignal * 0.75, mouthShrugUpper * 0.65, jawForward * 0.50);
+  const angryAux = angryMouth * 0.35 + eyeSquint * 0.25 + noseSneer * 0.25;
+  const angryScore = clamp01(
+    (browDownSignal * 0.78 + angryAux + Math.min(browDownSignal, angryAux) * 0.25 - smileSignal * 0.35 - browUpMax * 0.25) * 1.45
+  );
+
+  const mouthSurprise = Math.max(jawOpen, mouthFunnel * 0.90);
+  const surpriseBrow = Math.max(browOuterUp, browInnerUp * 0.78);
+  const upperSurprise = Math.max(surpriseBrow, eyeWideSignal) * 0.65 + avg(surpriseBrow, eyeWideSignal) * 0.35;
+  const upperGate = clamp01(upperSurprise / 0.18);
+  const wideMouthBonus = Math.max(0, mouthSurprise - 0.55) * 0.50;
+  const surprisedScore = clamp01(
+    (upperSurprise * 0.72 + mouthSurprise * 0.48 * upperGate + wideMouthBonus - browDownSignal * 0.30 - smileSignal * 0.20 - mouthFrownSignal * 0.30) * 1.35
+  );
 
   const peakActive = Math.max(happyScore, sadScore, angryScore, surprisedScore);
-  const neutralScore = clamp01(0.75 - peakActive * 1.15);
+  const neutralScore = clamp01(0.62 - peakActive * 1.05);
 
   const scores = {
     HAPPY: round3(happyScore),
@@ -107,15 +184,14 @@ export function classifyBlendshapes(rawBlendshapes, neutralBaseline = {}) {
     }
   }
 
-  // active 감정이 임계치(0.28) 미만이면 NEUTRAL로 보정
-  if (detectedEmotion !== 'NEUTRAL' && bestScore < 0.28) {
+  // active 감정이 임계치(0.30) 미만이면 NEUTRAL로 보정
+  if (detectedEmotion !== 'NEUTRAL' && bestScore < 0.30) {
     detectedEmotion = 'NEUTRAL';
-    bestScore = Math.max(0.55, neutralScore);
   }
 
   return {
     detectedEmotion,
-    confidence: round3(Math.min(0.99, Math.max(0.35, bestScore))),
+    confidence: computeCalibratedConfidence(detectedEmotion, scores),
     scores
   };
 }
@@ -148,9 +224,9 @@ export function extractExpressionCue(targetEmotion, detectedEmotion, rawBlendsha
 /**
  * 프레임 간 표정 튐(jitter)을 줄이는 지수 이동 평균(EMA) 스무더.
  */
-export function createTemporalSmoother(alpha = 0.35) {
+export function createTemporalSmoother(alpha = 0.42) {
   let smoothedScores = null;
-  const clampedAlpha = clamp01(alpha) || 0.35;
+  const clampedAlpha = clamp01(alpha) || 0.42;
 
   return {
     update(classification) {
@@ -175,9 +251,12 @@ export function createTemporalSmoother(alpha = 0.35) {
           detectedEmotion = emotion;
         }
       }
+      if (detectedEmotion !== 'NEUTRAL' && bestScore < 0.30) {
+        detectedEmotion = 'NEUTRAL';
+      }
       return {
         detectedEmotion,
-        confidence: round3(Math.min(0.99, Math.max(0.35, bestScore))),
+        confidence: computeCalibratedConfidence(detectedEmotion, smoothedScores),
         scores: { ...smoothedScores }
       };
     },

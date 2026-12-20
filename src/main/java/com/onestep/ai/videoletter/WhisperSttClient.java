@@ -5,8 +5,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -17,6 +19,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -28,6 +31,12 @@ import tools.jackson.databind.json.JsonMapper;
 public class WhisperSttClient {
 
     private static final Logger log = LoggerFactory.getLogger(WhisperSttClient.class);
+    private static final Set<String> SUPPORTED_EXTENSIONS = Set.of(
+            ".flac", ".m4a", ".mp3", ".mp4", ".mpeg", ".mpga", ".oga", ".ogg", ".wav", ".webm"
+    );
+
+    record ResolvedAudioFormat(String filename, String mimeType) {
+    }
 
     public record SttResult(String text, boolean failed, String errorReason) {
         public static SttResult ok(String text) {
@@ -68,9 +77,10 @@ public class WhisperSttClient {
             return SttResult.ok("생일 축하해 정말 기뻐 보여");
         }
 
+        ResolvedAudioFormat resolved = resolveAudioFormat(audioBytes, filename, mimeType);
         String boundary = "----OneStepSttBoundary" + UUID.randomUUID().toString().replace("-", "");
         byte[] payload = buildMultipartPayload(
-                boundary, audioBytes, filename, mimeType, properties.sttModel(), promptHint
+                boundary, audioBytes, resolved.filename(), resolved.mimeType(), properties.sttModel(), promptHint
         );
         MediaType multipartType = MediaType.parseMediaType("multipart/form-data; boundary=" + boundary);
 
@@ -104,12 +114,31 @@ public class WhisperSttClient {
         } catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
-            log.warn("[WhisperStt] STT 변환 인터럽트: bytes={}", audioBytes.length);
+            log.warn("[WhisperStt] STT 변환 인터럽트: bytes={}, filename={}, mime={}",
+                    audioBytes.length, resolved.filename(), resolved.mimeType());
             return SttResult.failed("interrupted");
         } catch (Exception ex) {
             future.cancel(true);
-            log.warn("[WhisperStt] STT 변환 실패: bytes={}, reason={}", audioBytes.length, ex.getMessage());
-            return SttResult.failed(ex.getMessage());
+            Throwable cause = (ex instanceof ExecutionException && ex.getCause() != null)
+                    ? ex.getCause()
+                    : ex;
+            if (cause instanceof RestClientResponseException rre) {
+                int status = rre.getStatusCode().value();
+                String body = rre.getResponseBodyAsString();
+                String safeBody = body != null ? body : "";
+                String lowerBody = safeBody.toLowerCase(Locale.ROOT);
+                if (status == 400 && (lowerBody.contains("too short") || lowerBody.contains("minimum audio length"))) {
+                    log.info("[WhisperStt] 너무 짧은 오디오로 빈 발화 처리: bytes={}, filename={}, mime={}",
+                            audioBytes.length, resolved.filename(), resolved.mimeType());
+                    return SttResult.empty();
+                }
+                log.warn("[WhisperStt] STT 변환 실패: status={}, bytes={}, filename={}, mime={}, reason={}",
+                        status, audioBytes.length, resolved.filename(), resolved.mimeType(), safeBody);
+                return SttResult.failed(status + " " + safeBody);
+            }
+            log.warn("[WhisperStt] STT 변환 실패: bytes={}, filename={}, mime={}, reason={}",
+                    audioBytes.length, resolved.filename(), resolved.mimeType(), cause.getMessage());
+            return SttResult.failed(cause.getMessage());
         }
     }
 
@@ -121,8 +150,9 @@ public class WhisperSttClient {
             String model,
             String promptHint
     ) {
-        String safeName = sanitizeFilename(filename);
-        String resolvedMime = resolveAudioMimeType(mimeType, safeName);
+        ResolvedAudioFormat resolved = resolveAudioFormat(audioBytes, filename, mimeType);
+        String safeName = resolved.filename();
+        String resolvedMime = resolved.mimeType();
         String resolvedModel = (model == null || model.isBlank()) ? "whisper-1" : model.trim();
 
         ByteArrayOutputStream out = new ByteArrayOutputStream(audioBytes.length + 512);
@@ -159,6 +189,107 @@ public class WhisperSttClient {
         out.write(text.getBytes(StandardCharsets.UTF_8));
     }
 
+    static ResolvedAudioFormat resolveAudioFormat(byte[] audioBytes, String filename, String mimeType) {
+        String safeName = sanitizeFilename(filename);
+        ResolvedAudioFormat magic = detectByMagicBytes(audioBytes);
+        if (magic != null) {
+            String normalizedName = ensureExtension(safeName, magic.filename());
+            return new ResolvedAudioFormat(normalizedName, magic.mimeType());
+        }
+
+        String normalizedMime = normalizeMimeType(mimeType);
+        String lowerName = safeName.toLowerCase(Locale.ROOT);
+        boolean hasSupportedExt = SUPPORTED_EXTENSIONS.stream().anyMatch(lowerName::endsWith);
+        if (hasSupportedExt) {
+            String finalMime = normalizedMime != null ? normalizedMime : resolveAudioMimeType(null, safeName);
+            return new ResolvedAudioFormat(safeName, finalMime);
+        }
+
+        String extFromMime = extensionForMimeType(normalizedMime);
+        String finalMime = normalizedMime != null ? normalizedMime : "audio/webm";
+        return new ResolvedAudioFormat(safeName + extFromMime, finalMime);
+    }
+
+    private static ResolvedAudioFormat detectByMagicBytes(byte[] b) {
+        if (b == null || b.length < 2) {
+            return null;
+        }
+        if (b.length >= 4
+                && b[0] == 0x1A && b[1] == 0x45 && b[2] == (byte) 0xDF && b[3] == (byte) 0xA3) {
+            return new ResolvedAudioFormat(".webm", "audio/webm");
+        }
+        if (b.length >= 12
+                && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
+            return new ResolvedAudioFormat(".mp4", "audio/mp4");
+        }
+        if (b.length >= 4
+                && b[0] == 'O' && b[1] == 'g' && b[2] == 'g' && b[3] == 'S') {
+            return new ResolvedAudioFormat(".ogg", "audio/ogg");
+        }
+        if (b.length >= 12
+                && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'A' && b[10] == 'V' && b[11] == 'E') {
+            return new ResolvedAudioFormat(".wav", "audio/wav");
+        }
+        if (b.length >= 4
+                && b[0] == 'f' && b[1] == 'L' && b[2] == 'a' && b[3] == 'C') {
+            return new ResolvedAudioFormat(".flac", "audio/flac");
+        }
+        if ((b.length >= 3 && b[0] == 'I' && b[1] == 'D' && b[2] == '3')
+                || ((b[0] & 0xFF) == 0xFF && (b[1] & 0xE0) == 0xE0)) {
+            return new ResolvedAudioFormat(".mp3", "audio/mpeg");
+        }
+        return null;
+    }
+
+    private static String ensureExtension(String safeName, String requiredExt) {
+        String lower = safeName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(requiredExt)) {
+            return safeName;
+        }
+        int dot = safeName.lastIndexOf('.');
+        if (dot > 0) {
+            return safeName.substring(0, dot) + requiredExt;
+        }
+        return safeName + requiredExt;
+    }
+
+    private static String normalizeMimeType(String mimeType) {
+        if (mimeType == null || mimeType.isBlank()) {
+            return null;
+        }
+        String cleaned = mimeType.trim().replaceAll("[\r\n]", "");
+        int semi = cleaned.indexOf(';');
+        if (semi >= 0) {
+            cleaned = cleaned.substring(0, semi).trim();
+        }
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        String lower = cleaned.toLowerCase(Locale.ROOT);
+        return switch (lower) {
+            case "video/webm" -> "audio/webm";
+            case "video/mp4", "audio/x-m4a" -> "audio/mp4";
+            case "audio/x-wav" -> "audio/wav";
+            case "audio/mp3" -> "audio/mpeg";
+            default -> lower;
+        };
+    }
+
+    private static String extensionForMimeType(String normalizedMime) {
+        if (normalizedMime == null) {
+            return ".webm";
+        }
+        return switch (normalizedMime) {
+            case "audio/mp4" -> ".mp4";
+            case "audio/ogg" -> ".ogg";
+            case "audio/wav" -> ".wav";
+            case "audio/flac" -> ".flac";
+            case "audio/mpeg" -> ".mp3";
+            default -> ".webm";
+        };
+    }
+
     static String sanitizeFilename(String filename) {
         if (filename == null || filename.isBlank()) {
             return "speech.webm";
@@ -167,8 +298,9 @@ public class WhisperSttClient {
     }
 
     static String resolveAudioMimeType(String mimeType, String safeName) {
-        if (mimeType != null && !mimeType.isBlank()) {
-            return mimeType.trim().replaceAll("[\r\n]", "");
+        String normalized = normalizeMimeType(mimeType);
+        if (normalized != null) {
+            return normalized;
         }
         String lower = safeName.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".mp3")) {
@@ -177,11 +309,14 @@ public class WhisperSttClient {
         if (lower.endsWith(".wav")) {
             return "audio/wav";
         }
-        if (lower.endsWith(".m4a")) {
+        if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) {
             return "audio/mp4";
         }
-        if (lower.endsWith(".ogg")) {
+        if (lower.endsWith(".ogg") || lower.endsWith(".oga")) {
             return "audio/ogg";
+        }
+        if (lower.endsWith(".flac")) {
+            return "audio/flac";
         }
         return "audio/webm";
     }

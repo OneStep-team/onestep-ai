@@ -1,6 +1,8 @@
 package com.onestep.ai.videoletter;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.onestep.ai.common.model.EmotionType;
+import java.util.Locale;
 
 /**
  * MediaPipe 52 Blendshape 분석에서 추출한 부위별 표정 보정 단서.
@@ -23,6 +25,18 @@ public enum ExpressionCue {
 
     public String koreanHint() {
         return koreanHint;
+    }
+
+    @JsonCreator
+    public static ExpressionCue fromValue(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return ExpressionCue.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     public static ExpressionCue defaultForEmotion(EmotionType targetEmotion) {

@@ -64,6 +64,8 @@ export function isLookingAtNpc(landmarks, npcSide = 'CENTER', mirrorX = true) {
  * 연속 유지가 아니라 발화(+직전 2.0초) 구간 안에서 목표 표정이
  * 총 0.4초(400ms) 또는 유효 프레임 30% 이상 + 최고 신뢰도 0.55 이상 잡히면 성공으로 인정한다.
  */
+const EXPRESSION_PASS_CONFIDENCE = 0.50;
+
 export function createSessionTracker({
   targetEmotion = 'HAPPY',
   npcSide = 'LEFT',
@@ -73,13 +75,15 @@ export function createSessionTracker({
   noResponseThresholdMs = 10000,
   preSpeechBufferMs = 2000
 } = {}) {
-  const smoother = createTemporalSmoother(0.35);
+  const smoother = createTemporalSmoother(0.42);
   const frameHistory = [];
 
+  let currentBaseline = neutralBaseline || {};
   let startTimeMs = null;
   let lastTimestampMs = null;
   let lastFaceSeenMs = null;
   let speechStartMs = null;
+  let lastSpeechMs = null;
   let firstNoFaceMs = null;
   let hasAnySpeech = false;
   let activeElapsedMs = 0;
@@ -109,6 +113,7 @@ export function createSessionTracker({
         if (speechStartMs === null) {
           speechStartMs = timestampMs;
         }
+        lastSpeechMs = timestampMs;
         hasAnySpeech = true;
       }
 
@@ -142,11 +147,12 @@ export function createSessionTracker({
       continuousNoFaceMs = 0;
       lastFaceSeenMs = timestampMs;
 
-      const rawResult = classifyBlendshapes(blendshapes, neutralBaseline);
+      const rawResult = classifyBlendshapes(blendshapes, currentBaseline);
       const smoothed = smoother.update(rawResult);
       const looking = isLookingAtNpc(landmarks, npcSide, mirrorX);
       const cue = extractExpressionCue(targetEmotion, smoothed.detectedEmotion, blendshapes);
       const targetScore = smoothed.scores[targetEmotion] || 0;
+      const isMatchedNow = smoothed.detectedEmotion === targetEmotion && smoothed.confidence >= EXPRESSION_PASS_CONFIDENCE;
 
       frameHistory.push({
         timestampMs,
@@ -157,7 +163,7 @@ export function createSessionTracker({
         confidence: smoothed.confidence,
         scores: smoothed.scores,
         targetConfidence: targetScore,
-        isTargetMatched: smoothed.detectedEmotion === targetEmotion,
+        isTargetMatched: isMatchedNow,
         isLookingAtNpc: looking,
         expressionCue: cue
       });
@@ -167,7 +173,7 @@ export function createSessionTracker({
         detectedEmotion: smoothed.detectedEmotion,
         confidence: smoothed.confidence,
         isLookingAtNpc: looking,
-        isExpressionOk: smoothed.detectedEmotion === targetEmotion,
+        isExpressionOk: isMatchedNow,
         expressionCue: cue
       };
     },
@@ -176,7 +182,20 @@ export function createSessionTracker({
       if (speechStartMs === null) {
         speechStartMs = timestampMs;
       }
+      lastSpeechMs = Math.max(lastSpeechMs ?? timestampMs, timestampMs);
       hasAnySpeech = true;
+    },
+
+    markSpeechActive(timestampMs = lastTimestampMs ?? Date.now()) {
+      if (speechStartMs === null) {
+        speechStartMs = timestampMs;
+      }
+      lastSpeechMs = Math.max(lastSpeechMs ?? timestampMs, timestampMs);
+      hasAnySpeech = true;
+    },
+
+    setNeutralBaseline(nextBaseline) {
+      currentBaseline = nextBaseline || {};
     },
 
     summarize({ audioDetected = false } = {}) {
@@ -187,7 +206,11 @@ export function createSessionTracker({
       const childFrames = frameHistory.filter((f) => !f.npcSpeaking);
       const sourceHistory = childFrames.length > 0 ? childFrames : frameHistory;
       const windowStartMs = speechStartMs !== null ? (speechStartMs - preSpeechBufferMs) : -Infinity;
-      const evaluated = sourceHistory.filter((f) => f.timestampMs >= windowStartMs);
+      const windowEndMs = lastSpeechMs !== null ? (lastSpeechMs + 500) : Infinity;
+      const bounded = sourceHistory.filter((f) => f.timestampMs >= windowStartMs && f.timestampMs <= windowEndMs);
+      const evaluated = bounded.length > 0
+        ? bounded
+        : sourceHistory.filter((f) => f.timestampMs >= windowStartMs);
       const frames = evaluated.length > 0 ? evaluated : sourceHistory;
 
       const totalFrames = frames.length;
@@ -272,10 +295,10 @@ export function createSessionTracker({
         NEUTRAL: round3(scoreSums.NEUTRAL / faceFrames)
       };
 
-      // 현실적 피크-윈도우 인정 기준: 발화(+직전 2초) 내 목표 표정이 총 0.4초 또는 30% 이상 & 피크 신뢰도 >= 0.55
+      // 실시간 화면(pushFrame)과 동일한 신뢰도 기준(>= 0.50) 적용 + 발화 종료 후 대기 구간 제외
       const isExpressionOk =
-        (targetMatchedDurationMs >= 400 || targetMatchRatio >= 30) &&
-        Math.max(peakConfidence, majorityEmotion === targetEmotion ? avgConfidence : 0) >= 0.55;
+        (targetMatchedDurationMs >= 350 || targetMatchRatio >= 25) &&
+        Math.max(peakConfidence, majorityEmotion === targetEmotion ? avgConfidence : 0) >= EXPRESSION_PASS_CONFIDENCE;
 
       const resolvedEmotion = isExpressionOk ? targetEmotion : majorityEmotion;
       let bestCue = EXPRESSION_CUES.NONE;
@@ -324,6 +347,7 @@ export function createSessionTracker({
       lastTimestampMs = null;
       lastFaceSeenMs = null;
       speechStartMs = null;
+      lastSpeechMs = null;
       firstNoFaceMs = null;
       hasAnySpeech = false;
       activeElapsedMs = 0;
