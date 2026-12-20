@@ -80,7 +80,7 @@ public class WhisperSttClient {
         ResolvedAudioFormat resolved = resolveAudioFormat(audioBytes, filename, mimeType);
         String boundary = "----OneStepSttBoundary" + UUID.randomUUID().toString().replace("-", "");
         byte[] payload = buildMultipartPayload(
-                boundary, audioBytes, resolved.filename(), resolved.mimeType(), properties.sttModel(), promptHint
+                boundary, audioBytes, resolved, properties.sttModel(), promptHint
         );
         MediaType multipartType = MediaType.parseMediaType("multipart/form-data; boundary=" + boundary);
 
@@ -150,7 +150,16 @@ public class WhisperSttClient {
             String model,
             String promptHint
     ) {
-        ResolvedAudioFormat resolved = resolveAudioFormat(audioBytes, filename, mimeType);
+        return buildMultipartPayload(boundary, audioBytes, resolveAudioFormat(audioBytes, filename, mimeType), model, promptHint);
+    }
+
+    private static byte[] buildMultipartPayload(
+            String boundary,
+            byte[] audioBytes,
+            ResolvedAudioFormat resolved,
+            String model,
+            String promptHint
+    ) {
         String safeName = resolved.filename();
         String resolvedMime = resolved.mimeType();
         String resolvedModel = (model == null || model.isBlank()) ? "whisper-1" : model.trim();
@@ -201,7 +210,7 @@ public class WhisperSttClient {
         String lowerName = safeName.toLowerCase(Locale.ROOT);
         boolean hasSupportedExt = SUPPORTED_EXTENSIONS.stream().anyMatch(lowerName::endsWith);
         if (hasSupportedExt) {
-            String finalMime = normalizedMime != null ? normalizedMime : resolveAudioMimeType(null, safeName);
+            String finalMime = normalizedMime != null ? normalizedMime : mimeTypeForExtension(safeName);
             return new ResolvedAudioFormat(safeName, finalMime);
         }
 
@@ -267,13 +276,14 @@ public class WhisperSttClient {
             return null;
         }
         String lower = cleaned.toLowerCase(Locale.ROOT);
-        return switch (lower) {
+        String mapped = switch (lower) {
             case "video/webm" -> "audio/webm";
             case "video/mp4", "audio/x-m4a" -> "audio/mp4";
             case "audio/x-wav" -> "audio/wav";
             case "audio/mp3" -> "audio/mpeg";
             default -> lower;
         };
+        return mapped.startsWith("audio/") ? mapped : null;
     }
 
     private static String extensionForMimeType(String normalizedMime) {
@@ -297,11 +307,7 @@ public class WhisperSttClient {
         return filename.trim().replaceAll("[\r\n\"\\\\/]", "_");
     }
 
-    static String resolveAudioMimeType(String mimeType, String safeName) {
-        String normalized = normalizeMimeType(mimeType);
-        if (normalized != null) {
-            return normalized;
-        }
+    private static String mimeTypeForExtension(String safeName) {
         String lower = safeName.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".mp3")) {
             return "audio/mpeg";

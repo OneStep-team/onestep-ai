@@ -52,13 +52,16 @@ public class DialogueDraftValidator {
             String fallbackSkill,
             int commLevel
     ) {
-        Optional<SessionDialogueDraft> draftOpt = parseAndValidate(rawJson, expectedPlace, expectedEmotion, commLevel);
-        if (draftOpt.isEmpty()) {
+        if (!outputGuardrail.validateRawText(rawJson).isSuccess()) {
             return Optional.empty();
         }
         try {
             String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawJson);
             JsonNode root = jsonMapper.readTree(cleaned);
+            Optional<SessionDialogueDraft> draftOpt = validateDraftRoot(root, expectedPlace, expectedEmotion, commLevel);
+            if (draftOpt.isEmpty()) {
+                return Optional.empty();
+            }
             JsonNode topicNode = root.path("topic");
             String title = topicNode.path("title").asString("").trim();
             String situation = topicNode.path("situation").asString("").trim();
@@ -105,71 +108,80 @@ public class DialogueDraftValidator {
         try {
             String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawJson);
             JsonNode root = jsonMapper.readTree(cleaned);
-            JsonNode turnsNode = root.path("turns");
-            if (!turnsNode.isArray()) {
-                return Optional.empty();
-            }
-
-            PlaceCode placeCode = parseEnum(root.path("placeCode").asString(null), PlaceCode.class, expectedPlace);
-            EmotionType emotion = parseEnum(root.path("topicEmotion").asString(null), EmotionType.class, expectedEmotion);
-            int maxLineLen = maxLineLengthForLevel(commLevel);
-
-            if (turnsNode.size() == 3) {
-                return parseCompactDraft(root, turnsNode, placeCode, emotion, commLevel, maxLineLen);
-            }
-            if (turnsNode.size() != 4) {
-                log.warn("[DialogueValidator] turns 배열 크기가 3 또는 4가 아닙니다. size={}", turnsNode.size());
-                return Optional.empty();
-            }
-
-            List<DialogueTurn> turns = new ArrayList<>(4);
-            for (int i = 0; i < 4; i++) {
-                JsonNode turnNode = turnsNode.get(i);
-                int expectedTurnNo = i + 1;
-                TurnRole expectedRole = TurnRole.values()[i];
-
-                String npcLine = turnNode.path("npcLine").asString("").trim();
-                if (npcLine.isEmpty() || npcLine.length() > maxLineLen || countSentences(npcLine) > MAX_NPC_SENTENCES) {
-                    log.warn("[DialogueValidator] turn {} npcLine 길이/문장수 위반(len={}, max={}, sentences={})",
-                            expectedTurnNo, npcLine.length(), maxLineLen, countSentences(npcLine));
-                    return Optional.empty();
-                }
-
-                JsonNode choicesNode = turnNode.path("choices");
-                if (!choicesNode.isArray()) {
-                    return Optional.empty();
-                }
-
-                if (expectedRole != TurnRole.CLOSING) {
-                    String hint = turnNode.path("hint").asString("").trim();
-                    if (hint.isEmpty() || choicesNode.size() < 2 || choicesNode.size() > 4) {
-                        log.warn("[DialogueValidator] turn {} hint/choices 규칙 위반", expectedTurnNo);
-                        return Optional.empty();
-                    }
-
-                    List<DialogueChoice> choices = parseStandardChoices(choicesNode, commLevel);
-                    if (choices == null) {
-                        return Optional.empty();
-                    }
-                    turns.add(new DialogueTurn(expectedTurnNo, expectedRole, npcLine, hint, choices));
-                } else {
-                    if (choicesNode.size() != 2) {
-                        log.warn("[DialogueValidator] 4턴(CLOSING) 선택지는 2개여야 합니다.");
-                        return Optional.empty();
-                    }
-                    List<DialogueChoice> closingChoices = parseClosingChoices(choicesNode);
-                    if (closingChoices == null) {
-                        return Optional.empty();
-                    }
-                    turns.add(new DialogueTurn(expectedTurnNo, TurnRole.CLOSING, npcLine, null, closingChoices));
-                }
-            }
-
-            return Optional.of(new SessionDialogueDraft(placeCode, emotion, List.copyOf(turns), false));
+            return validateDraftRoot(root, expectedPlace, expectedEmotion, commLevel);
         } catch (Exception ex) {
             log.warn("[DialogueValidator] JSON 역직렬화/검증 실패: {}", ex.getMessage());
             return Optional.empty();
         }
+    }
+
+    private Optional<SessionDialogueDraft> validateDraftRoot(
+            JsonNode root,
+            PlaceCode expectedPlace,
+            EmotionType expectedEmotion,
+            int commLevel
+    ) {
+        JsonNode turnsNode = root.path("turns");
+        if (!turnsNode.isArray()) {
+            return Optional.empty();
+        }
+
+        PlaceCode placeCode = parseEnum(root.path("placeCode").asString(null), PlaceCode.class, expectedPlace);
+        EmotionType emotion = parseEnum(root.path("topicEmotion").asString(null), EmotionType.class, expectedEmotion);
+        int maxLineLen = maxLineLengthForLevel(commLevel);
+
+        if (turnsNode.size() == 3) {
+            return parseCompactDraft(root, turnsNode, placeCode, emotion, commLevel, maxLineLen);
+        }
+        if (turnsNode.size() != 4) {
+            log.warn("[DialogueValidator] turns 배열 크기가 3 또는 4가 아닙니다. size={}", turnsNode.size());
+            return Optional.empty();
+        }
+
+        List<DialogueTurn> turns = new ArrayList<>(4);
+        for (int i = 0; i < 4; i++) {
+            JsonNode turnNode = turnsNode.get(i);
+            int expectedTurnNo = i + 1;
+            TurnRole expectedRole = TurnRole.values()[i];
+
+            String npcLine = turnNode.path("npcLine").asString("").trim();
+            if (npcLine.isEmpty() || npcLine.length() > maxLineLen || countSentences(npcLine) > MAX_NPC_SENTENCES) {
+                log.warn("[DialogueValidator] turn {} npcLine 길이/문장수 위반(len={}, max={}, sentences={})",
+                        expectedTurnNo, npcLine.length(), maxLineLen, countSentences(npcLine));
+                return Optional.empty();
+            }
+
+            JsonNode choicesNode = turnNode.path("choices");
+            if (!choicesNode.isArray()) {
+                return Optional.empty();
+            }
+
+            if (expectedRole != TurnRole.CLOSING) {
+                String hint = turnNode.path("hint").asString("").trim();
+                if (hint.isEmpty() || choicesNode.size() < 2 || choicesNode.size() > 4) {
+                    log.warn("[DialogueValidator] turn {} hint/choices 규칙 위반", expectedTurnNo);
+                    return Optional.empty();
+                }
+
+                List<DialogueChoice> choices = parseStandardChoices(choicesNode, commLevel);
+                if (choices == null) {
+                    return Optional.empty();
+                }
+                turns.add(new DialogueTurn(expectedTurnNo, expectedRole, npcLine, hint, choices));
+            } else {
+                if (choicesNode.size() != 2) {
+                    log.warn("[DialogueValidator] 4턴(CLOSING) 선택지는 2개여야 합니다.");
+                    return Optional.empty();
+                }
+                List<DialogueChoice> closingChoices = parseClosingChoices(choicesNode);
+                if (closingChoices == null) {
+                    return Optional.empty();
+                }
+                turns.add(new DialogueTurn(expectedTurnNo, TurnRole.CLOSING, npcLine, null, closingChoices));
+            }
+        }
+
+        return Optional.of(new SessionDialogueDraft(placeCode, emotion, List.copyOf(turns), false));
     }
 
     private Optional<SessionDialogueDraft> parseCompactDraft(

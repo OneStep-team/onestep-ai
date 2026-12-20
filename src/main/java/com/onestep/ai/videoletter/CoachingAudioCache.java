@@ -338,9 +338,16 @@ public class CoachingAudioCache {
         if (!includeTts || (current != null && current.audioBase64() != null)) {
             return current;
         }
-        FeedbackAudioClip synthesized = synthesizeClip(
-                "SCENARIO_SPEECH_HINT", scenario.speechHintText(), true, scenario.npcName(), scenario.targetEmotion()
-        );
+        FeedbackAudioClip synthesized;
+        try {
+            synthesized = synthesizeClip(
+                    "SCENARIO_SPEECH_HINT", scenario.speechHintText(), true, scenario.npcName(), scenario.targetEmotion()
+            );
+        } catch (RuntimeException ex) {
+            log.warn("[CoachingAudioCache] 말하기 힌트 TTS 합성 실패 -> 텍스트 전용 반환 (sessionId={}, reason={})",
+                    sessionId, ex.getMessage());
+            return new FeedbackAudioClip("SCENARIO_SPEECH_HINT", scenario.speechHintText(), null, "audio/mpeg");
+        }
         if (sessionId != null && synthesized.audioBase64() != null) {
             scenarioCache.asMap().computeIfPresent(sessionId, (id, existing) -> new ScenarioAudioBundle(
                     existing.greetingText(),

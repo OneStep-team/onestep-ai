@@ -61,8 +61,8 @@ export function isLookingAtNpc(landmarks, npcSide = 'CENTER', mirrorX = true) {
 
 /**
  * 영상편지 1회 시도 동안의 프레임 누적기 (2.0초 말 시작 전 버퍼 + 피크 표정 인정).
- * 연속 유지가 아니라 발화(+직전 2.0초) 구간 안에서 목표 표정이
- * 총 0.4초(400ms) 또는 유효 프레임 30% 이상 + 최고 신뢰도 0.55 이상 잡히면 성공으로 인정한다.
+ * 연속 유지가 아니라 발화(+직전 2.0초, 종료 후 대기 구간 제외) 안에서 목표 표정이
+ * 총 0.35초(350ms) 또는 유효 프레임 25% 이상 + 최고 신뢰도 0.50 이상 잡히면 성공으로 인정한다.
  */
 const EXPRESSION_PASS_CONFIDENCE = 0.50;
 
@@ -89,6 +89,14 @@ export function createSessionTracker({
   let activeElapsedMs = 0;
   let continuousNoFaceMs = 0;
   let maxNoFaceGapMs = 0;
+
+  function recordSpeech(timestampMs = lastTimestampMs ?? Date.now()) {
+    if (speechStartMs === null) {
+      speechStartMs = timestampMs;
+    }
+    lastSpeechMs = Math.max(lastSpeechMs ?? timestampMs, timestampMs);
+    hasAnySpeech = true;
+  }
 
   return {
     pushFrame({
@@ -178,21 +186,9 @@ export function createSessionTracker({
       };
     },
 
-    markSpeechStart(timestampMs = lastTimestampMs ?? Date.now()) {
-      if (speechStartMs === null) {
-        speechStartMs = timestampMs;
-      }
-      lastSpeechMs = Math.max(lastSpeechMs ?? timestampMs, timestampMs);
-      hasAnySpeech = true;
-    },
+    markSpeechStart: recordSpeech,
 
-    markSpeechActive(timestampMs = lastTimestampMs ?? Date.now()) {
-      if (speechStartMs === null) {
-        speechStartMs = timestampMs;
-      }
-      lastSpeechMs = Math.max(lastSpeechMs ?? timestampMs, timestampMs);
-      hasAnySpeech = true;
-    },
+    markSpeechActive: recordSpeech,
 
     setNeutralBaseline(nextBaseline) {
       currentBaseline = nextBaseline || {};

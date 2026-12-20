@@ -68,12 +68,16 @@ export function isRestingNeutralFrame(rawBlendshapes) {
   const raw = normalizeBlendshapes(rawBlendshapes);
   const smile = avg(raw.mouthSmileLeft || 0, raw.mouthSmileRight || 0);
   const browDown = avg(raw.browDownLeft || 0, raw.browDownRight || 0);
+  const browOuterUp = avg(raw.browOuterUpLeft || 0, raw.browOuterUpRight || 0);
+  const eyeWide = avg(raw.eyeWideLeft || 0, raw.eyeWideRight || 0);
   const mouthFrown = avg(raw.mouthFrownLeft || 0, raw.mouthFrownRight || 0);
   const browInnerUp = raw.browInnerUp || 0;
   const jawOpen = raw.jawOpen || 0;
   return (
     smile < 0.32 &&
     browDown < 0.32 &&
+    browOuterUp < 0.32 &&
+    eyeWide < 0.32 &&
     jawOpen < 0.32 &&
     mouthFrown < 0.30 &&
     browInnerUp < 0.32
@@ -175,23 +179,10 @@ export function classifyBlendshapes(rawBlendshapes, neutralBaseline = {}) {
     NEUTRAL: round3(neutralScore)
   };
 
-  let detectedEmotion = 'NEUTRAL';
-  let bestScore = scores.NEUTRAL;
-  for (const emotion of EMOTIONS) {
-    if (scores[emotion] > bestScore) {
-      bestScore = scores[emotion];
-      detectedEmotion = emotion;
-    }
-  }
-
-  // active 감정이 임계치(0.30) 미만이면 NEUTRAL로 보정
-  if (detectedEmotion !== 'NEUTRAL' && bestScore < 0.30) {
-    detectedEmotion = 'NEUTRAL';
-  }
-
+  const { detectedEmotion, confidence } = resolveDetectedEmotion(scores);
   return {
     detectedEmotion,
-    confidence: computeCalibratedConfidence(detectedEmotion, scores),
+    confidence,
     scores
   };
 }
@@ -243,26 +234,35 @@ export function createTemporalSmoother(alpha = 0.42) {
         }
       }
 
-      let detectedEmotion = 'NEUTRAL';
-      let bestScore = smoothedScores.NEUTRAL;
-      for (const emotion of EMOTIONS) {
-        if (smoothedScores[emotion] > bestScore) {
-          bestScore = smoothedScores[emotion];
-          detectedEmotion = emotion;
-        }
-      }
-      if (detectedEmotion !== 'NEUTRAL' && bestScore < 0.30) {
-        detectedEmotion = 'NEUTRAL';
-      }
+      const { detectedEmotion, confidence } = resolveDetectedEmotion(smoothedScores);
       return {
         detectedEmotion,
-        confidence: computeCalibratedConfidence(detectedEmotion, smoothedScores),
+        confidence,
         scores: { ...smoothedScores }
       };
     },
     reset() {
       smoothedScores = null;
     }
+  };
+}
+
+function resolveDetectedEmotion(scores) {
+  let detectedEmotion = 'NEUTRAL';
+  let bestScore = scores.NEUTRAL;
+  for (const emotion of EMOTIONS) {
+    if (scores[emotion] > bestScore) {
+      bestScore = scores[emotion];
+      detectedEmotion = emotion;
+    }
+  }
+  // active 감정이 임계치(0.30) 미만이면 NEUTRAL로 보정
+  if (detectedEmotion !== 'NEUTRAL' && bestScore < 0.30) {
+    detectedEmotion = 'NEUTRAL';
+  }
+  return {
+    detectedEmotion,
+    confidence: computeCalibratedConfidence(detectedEmotion, scores)
   };
 }
 

@@ -334,21 +334,35 @@ public class VideoLetterService {
             return synthesizePair(
                     synthesize,
                     () -> coachingAudioCache.getSpeechOkPrefix(synthesize, npcName),
-                    () -> coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName)
+                    "SPEECH_OK_PREFIX", "말은 정말 다정하게 잘해 줬어!",
+                    () -> coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName),
+                    "EXPRESSION_COACHING", cue.koreanHint()
             );
         } else if (expressionOk) {
             // ③ 표정 O + 음성 X: 1차 비스포일러 재도전 힌트 / 2차+ 모범 발화 힌트
+            String speechKind = revealModelAnswer ? "SCENARIO_SPEECH_HINT" : "SPEECH_RETRY_NUDGE";
+            String speechFallbackText = revealModelAnswer
+                    ? scenario.speechHintText()
+                    : CoachingAudioCache.speechRetryNudgeText(scenario.targetEmotion());
             return synthesizePair(
                     synthesize,
                     () -> coachingAudioCache.getExpressionOkPrefix(synthesize, npcName),
-                    () -> resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer)
+                    "EXPRESSION_OK_PREFIX", "우와, 표정은 정말 멋지게 잘 지었어!",
+                    () -> resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer),
+                    speechKind, speechFallbackText
             );
         } else {
             // ④ 표정 X + 음성 X: [부위별 표정 보정] + [1차 비스포일러 또는 2차+ 모범 발화 힌트]
+            String speechKind = revealModelAnswer ? "SCENARIO_SPEECH_HINT" : "SPEECH_RETRY_NUDGE";
+            String speechFallbackText = revealModelAnswer
+                    ? scenario.speechHintText()
+                    : CoachingAudioCache.speechRetryNudgeText(scenario.targetEmotion());
             return synthesizePair(
                     synthesize,
                     () -> coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName),
-                    () -> resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer)
+                    "EXPRESSION_COACHING", cue.koreanHint(),
+                    () -> resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer),
+                    speechKind, speechFallbackText
             );
         }
     }
@@ -356,14 +370,54 @@ public class VideoLetterService {
     private List<FeedbackAudioClip> synthesizePair(
             boolean synthesize,
             Supplier<FeedbackAudioClip> first,
-            Supplier<FeedbackAudioClip> second
+            String firstKind,
+            String firstFallbackText,
+            Supplier<FeedbackAudioClip> second,
+            String secondKind,
+            String secondFallbackText
     ) {
         if (!synthesize) {
-            return List.of(first.get(), second.get());
+            return List.of(
+                    safeClip(first, firstKind, firstFallbackText),
+                    safeClip(second, secondKind, secondFallbackText)
+            );
         }
-        CompletableFuture<FeedbackAudioClip> f1 = CompletableFuture.supplyAsync(first, aiAsyncExecutor);
-        CompletableFuture<FeedbackAudioClip> f2 = CompletableFuture.supplyAsync(second, aiAsyncExecutor);
-        return List.of(f1.join(), f2.join());
+        CompletableFuture<FeedbackAudioClip> f1 = CompletableFuture.supplyAsync(
+                () -> safeClip(first, firstKind, firstFallbackText), aiAsyncExecutor
+        );
+        CompletableFuture<FeedbackAudioClip> f2 = CompletableFuture.supplyAsync(
+                () -> safeClip(second, secondKind, secondFallbackText), aiAsyncExecutor
+        );
+        return List.of(
+                awaitSafeClip(f1, f2, firstKind, firstFallbackText),
+                awaitSafeClip(f2, f1, secondKind, secondFallbackText)
+        );
+    }
+
+    private static FeedbackAudioClip safeClip(Supplier<FeedbackAudioClip> supplier, String kind, String fallbackText) {
+        try {
+            FeedbackAudioClip clip = supplier.get();
+            return clip != null ? clip : new FeedbackAudioClip(kind, fallbackText, null, "audio/mpeg");
+        } catch (RuntimeException ex) {
+            log.warn("[VideoLetter] TTS 클립 생성 실패 -> 텍스트 전용 반환 (kind={}, reason={})", kind, ex.getMessage());
+            return new FeedbackAudioClip(kind, fallbackText, null, "audio/mpeg");
+        }
+    }
+
+    private static FeedbackAudioClip awaitSafeClip(
+            CompletableFuture<FeedbackAudioClip> target,
+            CompletableFuture<FeedbackAudioClip> sibling,
+            String kind,
+            String fallbackText
+    ) {
+        try {
+            FeedbackAudioClip clip = target.join();
+            return clip != null ? clip : new FeedbackAudioClip(kind, fallbackText, null, "audio/mpeg");
+        } catch (RuntimeException ex) {
+            sibling.cancel(true);
+            log.warn("[VideoLetter] 병렬 TTS 대기 실패 -> 텍스트 전용 반환 (kind={}, reason={})", kind, ex.getMessage());
+            return new FeedbackAudioClip(kind, fallbackText, null, "audio/mpeg");
+        }
     }
 
     private FeedbackAudioClip resolveSpeechFeedbackClip(

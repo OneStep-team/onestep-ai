@@ -1,7 +1,8 @@
 import { createSessionTracker } from './eyeContactTracker.js';
 import { createVoiceActivityDetector, getLevelTimings } from './voiceActivityDetector.js';
 import { calibrateNeutralBaseline, isRestingNeutralFrame } from './emotionClassifier.js';
-import { EXCEPTION_TYPES, EXPRESSION_CUES, EXPRESSION_CUE_TEXTS } from './types.js';
+import { createFeedbackAudioPlayer } from './feedbackAudioPlayer.js';
+import { EXCEPTION_TYPES, EXPRESSION_CUES } from './types.js';
 
 let cachedLandmarker = null;
 let loadingPromise = null;
@@ -73,8 +74,8 @@ export function useVideoLetterAi() {
   let currentVolumeLevel = 0;
   let activeRmsSum = 0;
   let activeRmsCount = 0;
-  let coachingPackClips = [];
-  let activeAudioElement = null;
+  const audioPlayer = createFeedbackAudioPlayer();
+  let audioPlaySeq = 0;
   let liveCoachingPendingCue = null;
   let liveCoachingPendingSinceMs = null;
   let lastLiveCoachingSpokenMs = -Infinity;
@@ -98,114 +99,11 @@ export function useVideoLetterAi() {
     return 'speech.webm';
   }
 
-  function setCoachingPack(clips = []) {
-    coachingPackClips = Array.isArray(clips)
-      ? clips.filter((c) => c && typeof c === 'object')
-      : [];
-  }
-
   function resetLiveCoachingTurnState() {
     liveCoachingPendingCue = null;
     liveCoachingPendingSinceMs = null;
     liveHintsSpokenInTurn = 0;
     isLiveCoachingPlaying = false;
-  }
-
-  function findCoachingClip(cueOrText) {
-    const raw = typeof cueOrText === 'string' ? cueOrText.trim() : '';
-    if (!raw) {
-      return null;
-    }
-    const targetText = EXPRESSION_CUE_TEXTS[raw] || raw;
-    const matched = coachingPackClips.find(
-      (c) => typeof c.text === 'string' && c.text.trim() === targetText && c.audioBase64
-    );
-    if (matched) {
-      return matched;
-    }
-    return {
-      kind: 'LIVE_FEEDBACK',
-      text: targetText,
-      audioBase64: null,
-      mimeType: 'audio/mpeg'
-    };
-  }
-
-  function canUseSpeechSynthesis() {
-    return (
-      typeof globalThis !== 'undefined' &&
-      Boolean(globalThis.speechSynthesis) &&
-      typeof globalThis.SpeechSynthesisUtterance === 'function'
-    );
-  }
-
-  function hasPlayableTtsSource(clip, fallbackToSpeechSynthesis = true) {
-    if (!clip) {
-      return false;
-    }
-    if (clip.audioBase64 && typeof Audio !== 'undefined') {
-      return true;
-    }
-    return Boolean(fallbackToSpeechSynthesis && clip.text && canUseSpeechSynthesis());
-  }
-
-  function stopActiveSpeech() {
-    if (activeAudioElement) {
-      const el = activeAudioElement;
-      activeAudioElement = null;
-      try {
-        el.pause?.();
-      } catch {
-        // ignore audio pause errors
-      }
-      el.onended = null;
-      el.onerror = null;
-    }
-    if (canUseSpeechSynthesis()) {
-      try {
-        globalThis.speechSynthesis.cancel?.();
-      } catch {
-        // ignore synthesis cancel errors
-      }
-    }
-  }
-
-  function speakTextWithBrowserTts(text, safeVolume) {
-    const content = typeof text === 'string' ? text.trim() : '';
-    if (!content || !canUseSpeechSynthesis()) {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      let settled = false;
-      let timerId = null;
-      const done = () => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        if (timerId !== null) {
-          clearTimeout(timerId);
-          timerId = null;
-        }
-        resolve();
-      };
-      try {
-        globalThis.speechSynthesis.cancel?.();
-        const utterance = new globalThis.SpeechSynthesisUtterance(content);
-        utterance.lang = 'ko-KR';
-        utterance.volume = safeVolume;
-        utterance.rate = 0.95;
-        utterance.pitch = 1.05;
-        utterance.onend = done;
-        utterance.onerror = done;
-        const timeoutMs = Math.max(4000, content.length * 250);
-        timerId = setTimeout(done, timeoutMs);
-        timerId?.unref?.();
-        globalThis.speechSynthesis.speak(utterance);
-      } catch {
-        done();
-      }
-    });
   }
 
   function emitTurnState(nextState) {
@@ -330,12 +228,13 @@ export function useVideoLetterAi() {
     const autoCalibrateBaseline = !neutralBaseline || Object.keys(neutralBaseline).length === 0;
     const calibrationSamples = [];
     let baselineApplied = false;
+    let sessionStartMs = null;
     currentAudioStream = audioStream;
     audioChunks = [];
     activeRmsSum = 0;
     activeRmsCount = 0;
     if (Array.isArray(coachingPack)) {
-      setCoachingPack(coachingPack);
+      audioPlayer.setCoachingPack(coachingPack);
     }
     resetLiveCoachingTurnState();
     lastLiveCoachingSpokenMs = -Infinity;
@@ -363,6 +262,19 @@ export function useVideoLetterAi() {
         return;
       }
       const nowMs = performance.now();
+      if (sessionStartMs === null) {
+        sessionStartMs = nowMs;
+      }
+
+      if (!analyserNode && turnState === 'CALIBRATING' && nowMs - sessionStartMs >= 500) {
+        if (autoCalibrateBaseline && !baselineApplied) {
+          baselineApplied = true;
+          if (calibrationSamples.length >= 3) {
+            tracker.setNeutralBaseline(calibrateNeutralBaseline(calibrationSamples));
+          }
+        }
+        emitTurnState('LISTENING');
+      }
 
       if (analyserNode && rmsBuffer && vad) {
         if (turnBusy) {
@@ -545,18 +457,19 @@ export function useVideoLetterAi() {
             const heldMs = nowMs - (liveCoachingPendingSinceMs ?? nowMs);
             const cooledDown = (nowMs - lastLiveCoachingSpokenMs) >= liveCoachingCooldownMs;
             if (heldMs >= liveCoachingHoldMs && cooledDown) {
-              const clip = findCoachingClip(activeCue);
-              if (hasPlayableTtsSource(clip, fallbackToSpeechSynthesis)) {
+              const clip = audioPlayer.findCoachingClip(activeCue);
+              if (audioPlayer.hasPlayableTtsSource(clip, fallbackToSpeechSynthesis)) {
                 isLiveCoachingPlaying = true;
                 isNpcSpeaking = true;
                 liveHintsSpokenInTurn++;
                 lastLiveCoachingSpokenMs = nowMs;
                 liveCoachingPendingCue = null;
                 liveCoachingPendingSinceMs = null;
+                const liveAudioSeq = audioPlaySeq + 1;
                 playFeedbackAudioSequence([clip], liveCoachingVolume, { fallbackToSpeechSynthesis })
                   .catch(() => {})
                   .finally(() => {
-                    if (mySeq === sessionSeq) {
+                    if (mySeq === sessionSeq && audioPlaySeq === liveAudioSeq) {
                       isLiveCoachingPlaying = false;
                       isNpcSpeaking = turnBusy;
                     }
@@ -634,7 +547,7 @@ export function useVideoLetterAi() {
     turnBusy = false;
     isNpcSpeaking = false;
     resetLiveCoachingTurnState();
-    stopActiveSpeech();
+    audioPlayer.stop();
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -658,44 +571,21 @@ export function useVideoLetterAi() {
    * 재생 동안 VAD를 자동 일시정지(isNpcSpeaking=true)해 NPC 음성을 아동 말로 오인하지 않는다.
    */
   async function playFeedbackAudioSequence(clips = [], requestedVolume = 0.5, options = {}) {
-    const safeVolume = Math.min(0.5, Math.max(0, Number(requestedVolume) || 0.5));
-    const list = Array.isArray(clips) ? clips : [clips];
     const fallbackToSpeechSynthesis = options.fallbackToSpeechSynthesis !== false;
     const playSeq = sessionSeq;
+    const myAudioSeq = ++audioPlaySeq;
 
     if (running && turnBusy) {
       emitTurnState('FEEDBACK');
     }
     isNpcSpeaking = true;
     try {
-      for (const item of list) {
-        if (playSeq !== sessionSeq) {
-          break;
-        }
-        const base64 = typeof item === 'string' ? item : item?.audioBase64;
-        const mime = (typeof item === 'object' && item?.mimeType) ? item.mimeType : 'audio/mpeg';
-        const text = typeof item === 'object' ? item?.text : '';
-        if (base64 && typeof Audio !== 'undefined') {
-          await new Promise((resolve) => {
-            const audio = new Audio(`data:${mime};base64,${base64}`);
-            activeAudioElement = audio;
-            audio.volume = safeVolume;
-            const finish = () => {
-              if (activeAudioElement === audio) {
-                activeAudioElement = null;
-              }
-              resolve();
-            };
-            audio.onended = finish;
-            audio.onerror = finish;
-            audio.play().catch(finish);
-          });
-        } else if (fallbackToSpeechSynthesis && text) {
-          await speakTextWithBrowserTts(text, safeVolume);
-        }
-      }
+      await audioPlayer.playSequence(clips, requestedVolume, {
+        fallbackToSpeechSynthesis,
+        shouldContinue: () => playSeq === sessionSeq && myAudioSeq === audioPlaySeq
+      });
     } finally {
-      if (playSeq === sessionSeq) {
+      if (playSeq === sessionSeq && myAudioSeq === audioPlaySeq) {
         isNpcSpeaking = turnBusy;
       }
     }
@@ -710,20 +600,21 @@ export function useVideoLetterAi() {
     if (!force && (isNpcSpeaking || isLiveCoachingPlaying)) {
       return false;
     }
-    const clip = findCoachingClip(textOrCue);
-    if (!hasPlayableTtsSource(clip, fallbackToSpeechSynthesis)) {
+    const clip = audioPlayer.findCoachingClip(textOrCue);
+    if (!audioPlayer.hasPlayableTtsSource(clip, fallbackToSpeechSynthesis)) {
       return false;
     }
     if (force) {
-      stopActiveSpeech();
+      audioPlayer.stop();
     }
     const playSeq = sessionSeq;
+    const mySpeakSeq = audioPlaySeq + 1;
     isLiveCoachingPlaying = true;
     try {
       await playFeedbackAudioSequence([clip], volume, { fallbackToSpeechSynthesis });
       return true;
     } finally {
-      if (playSeq === sessionSeq) {
+      if (playSeq === sessionSeq && audioPlaySeq === mySpeakSeq) {
         isLiveCoachingPlaying = false;
       }
     }
@@ -745,9 +636,9 @@ export function useVideoLetterAi() {
     playFeedbackAudioSequence,
     playFeedbackAudio: (base64, mimeType, vol) =>
       playFeedbackAudioSequence([{ audioBase64: base64, mimeType }], vol),
-    setCoachingPack,
+    setCoachingPack: (clips) => audioPlayer.setCoachingPack(clips),
     speakFeedback,
-    stopFeedbackAudio: stopActiveSpeech,
+    stopFeedbackAudio: () => audioPlayer.stop(),
     getLatestFrameMetrics: () => latestFrameMetrics,
     getVolumeLevel: () => currentVolumeLevel
   };

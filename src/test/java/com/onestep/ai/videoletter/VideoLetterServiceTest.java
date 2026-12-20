@@ -553,4 +553,42 @@ class VideoLetterServiceTest {
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.HAPPY, "오늘 딸기 크림 진짜 달콤해 보여", null, false))
                 .isEmpty();
     }
+
+    @Test
+    void rejectsNonAudioMimeTypeForWhisperAndDegradesGracefullyWhenParallelTtsThrows() {
+        // Finding #2: application/octet-stream 같은 비오디오 MIME은 audio/webm으로 대체
+        byte[] octetPayload = WhisperSttClient.buildMultipartPayload(
+                "b4", "SYNTHETIC_NON_MAGIC".getBytes(StandardCharsets.UTF_8), "blob", "application/octet-stream", "whisper-1", null
+        );
+        String octetText = new String(octetPayload, StandardCharsets.UTF_8);
+        assertThat(octetText)
+                .contains("name=\"file\"; filename=\"blob.webm\"")
+                .contains("Content-Type: audio/webm\r\n")
+                .doesNotContain("application/octet-stream");
+
+        // Finding #8: 병렬 TTS 중 한쪽에서 예상치 못한 런타임 예외가 나도 500 전파 없이 텍스트 전용 클립으로 안전 응답
+        ChatModel evalModel = mock(ChatModel.class);
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        TtsClient ttsClient = mock(TtsClient.class);
+        when(ttsClient.voiceKeyFor(any())).thenReturn("default");
+        when(ttsClient.synthesizeFriendlyFeedback(anyString(), any(), any()))
+                .thenThrow(new RuntimeException("unexpected tts boom"));
+
+        TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
+        VideoLetterEvaluateResponse resp = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                95L, 1, false, "민수", PlaceCode.PLAYGROUND, 2, EmotionType.ANGRY,
+                "미끄럼틀 새치기", "친구가 새치기함", "함께 화내주기",
+                EmotionType.NEUTRAL, 0.65, 70.0, false, ExpressionCue.FURROW_BROWS, null,
+                "아무 말이나 해보자", null, null, null, true, 0.65, 10.0
+        ), null);
+
+        assertThat(resp.failureReason()).isEqualTo(VideoLetterFailureReason.BOTH_MISMATCH);
+        assertThat(resp.feedbackAudios()).hasSize(2);
+        assertThat(resp.feedbackAudios()).extracting(FeedbackAudioClip::kind)
+                .containsExactly("EXPRESSION_COACHING", "SPEECH_RETRY_NUDGE");
+        assertThat(resp.feedbackAudios()).allSatisfy(clip -> {
+            assertThat(clip.text()).isNotBlank();
+            assertThat(clip.audioBase64()).isNull();
+        });
+    }
 }

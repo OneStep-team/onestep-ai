@@ -4,7 +4,8 @@ import {
   calibrateNeutralBaseline,
   classifyBlendshapes,
   createTemporalSmoother,
-  extractExpressionCue
+  extractExpressionCue,
+  isRestingNeutralFrame
 } from '../src/emotionClassifier.js';
 import { createSessionTracker, isLookingAtNpc } from '../src/eyeContactTracker.js';
 import { createVoiceActivityDetector, getLevelTimings } from '../src/voiceActivityDetector.js';
@@ -1166,4 +1167,142 @@ test('발화 종료 후 3.5초 침묵 대기 중 표정을 풀어도 최종 표�
   const summary = tracker.summarize({ audioDetected: true });
   assert.equal(summary.isExpressionOk, true);
   assert.ok(summary.targetMatchRatio >= 50, `targetMatchRatio=${summary.targetMatchRatio}`);
+});
+
+test('stopFeedbackAudio 즉시 Promise 해제, 오디오 전용 트랙 추출(NF1305), 놀람 중립 오인 차단 및 마이크 없는 500ms 보정 전환 검증', async () => {
+  // 1) Finding #3: 눈썹 바깥쪽 올림/눈 크게 뜸은 평상시 프레임이 아님
+  assert.equal(isRestingNeutralFrame({ browOuterUpLeft: 0.45, browOuterUpRight: 0.45 }), false);
+  assert.equal(isRestingNeutralFrame({ eyeWideLeft: 0.40, eyeWideRight: 0.40 }), false);
+  assert.equal(isRestingNeutralFrame({ mouthSmileLeft: 0.05, mouthSmileRight: 0.05 }), true);
+
+  const origPerf = globalThis.performance;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origMediaRecorder = globalThis.MediaRecorder;
+  const origMediaStream = globalThis.MediaStream;
+  const origAudio = globalThis.Audio;
+
+  let nowMs = 0;
+  let nextTick = null;
+  let seq = 0;
+  const recordedStreams = [];
+  const audioInstances = [];
+
+  globalThis.performance = { now: () => nowMs };
+  globalThis.requestAnimationFrame = (fn) => {
+    nextTick = fn;
+    return ++seq;
+  };
+  globalThis.cancelAnimationFrame = () => {
+    nextTick = null;
+  };
+  globalThis.MediaStream = class {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+  };
+  globalThis.MediaRecorder = class {
+    constructor(stream) {
+      recordedStreams.push(stream);
+      this.state = 'inactive';
+      this.mimeType = 'audio/webm';
+    }
+    start() {
+      this.state = 'recording';
+    }
+    stop() {
+      this.state = 'inactive';
+      this.onstop?.();
+    }
+  };
+  globalThis.Audio = class {
+    constructor(src) {
+      this.src = src;
+      this.volume = 1;
+      this.paused = false;
+      this.onended = null;
+      this.onerror = null;
+      audioInstances.push(this);
+    }
+    pause() {
+      this.paused = true;
+    }
+    play() {
+      // onended를 자동 호출하지 않음 -> stopFeedbackAudio()로 즉시 해제되는지 검증
+      return Promise.resolve();
+    }
+  };
+
+  try {
+    const ai = useVideoLetterAi();
+
+    // 2) Finding #1: stopFeedbackAudio() 호출 시 대기 중인 playFeedbackAudioSequence가 즉시 resolve됨
+    let seqResolved = false;
+    const playPromise = ai.playFeedbackAudioSequence(
+      [{ kind: 'A', text: '첫 문장', audioBase64: 'AAA', mimeType: 'audio/mpeg' }, { kind: 'B', text: '둘째', audioBase64: 'BBB', mimeType: 'audio/mpeg' }],
+      0.45
+    ).then(() => {
+      seqResolved = true;
+    });
+    await Promise.resolve();
+    assert.equal(audioInstances.length, 1);
+    assert.equal(seqResolved, false);
+    ai.stopFeedbackAudio();
+    await playPromise;
+    assert.equal(seqResolved, true);
+    assert.equal(audioInstances.length, 1); // 두 번째 클립 재생 안 됨
+    assert.equal(audioInstances[0].paused, true);
+
+    // 3) Finding #4: audioStream 없이 시작해도 500ms 후 CALIBRATING -> LISTENING 전환 & 자동 기준선 보정 적용
+    const videoEl = { readyState: 2, currentTime: 0 };
+    const neutralStates = [];
+    const landmarker = {
+      detectForVideo: () => ({
+        faceLandmarks: [[{ x: 0.5, y: 0.5 }, { x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }]],
+        faceBlendshapes: [{ categories: [{ categoryName: 'mouthSmileLeft', score: 0.12 }, { categoryName: 'mouthSmileRight', score: 0.12 }] }]
+      })
+    };
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: null,
+      landmarker,
+      targetEmotion: 'HAPPY',
+      liveVoiceCoaching: false,
+      onTurnStateChange: (s) => neutralStates.push(s)
+    });
+    for (const t of [0, 150, 300, 600]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+    assert.equal(ai.getTurnState(), 'LISTENING');
+    assert.ok(neutralStates.includes('CALIBRATING'));
+    assert.ok(neutralStates.includes('LISTENING'));
+    await ai.stopCall();
+
+    // 4) Finding #5: video+audio 혼합 스트림 전달 시 오디오 트랙만 추출해 MediaRecorder에 넘김 (NF1305)
+    const audioTrack = { kind: 'audio', id: 'mic-1' };
+    const mixedStream = {
+      getAudioTracks: () => [audioTrack],
+      getVideoTracks: () => [{ kind: 'video', id: 'cam-1' }]
+    };
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: mixedStream,
+      landmarker,
+      targetEmotion: 'HAPPY',
+      liveVoiceCoaching: false
+    });
+    assert.equal(recordedStreams.length, 1);
+    assert.ok(recordedStreams[0] instanceof globalThis.MediaStream);
+    assert.deepEqual(recordedStreams[0].tracks, [audioTrack]);
+    await ai.stopCall();
+  } finally {
+    globalThis.performance = origPerf;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.MediaRecorder = origMediaRecorder;
+    globalThis.MediaStream = origMediaStream;
+    globalThis.Audio = origAudio;
+  }
 });
