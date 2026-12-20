@@ -301,23 +301,26 @@ public class VideoLetterService {
             boolean revealModelAnswer
     ) {
         boolean synthesize = Boolean.TRUE.equals(includeTts);
+        String npcName = scenario.npcName();
         if (isSuccess) {
-            FeedbackAudioClip successClip = ensureClipAudio(scenario.successClip(), synthesize);
+            FeedbackAudioClip successClip = ensureClipAudio(
+                    scenario.successClip(), synthesize, npcName, scenario.targetEmotion()
+            );
             return List.of(successClip);
         }
 
         List<FeedbackAudioClip> clips = new ArrayList<>(2);
         if (!expressionOk && speechOk) {
             // ② 표정 X + 음성 O: [말 칭찬] + [부위별 표정 보정 캐시]
-            clips.add(coachingAudioCache.getSpeechOkPrefix(synthesize));
-            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize));
+            clips.add(coachingAudioCache.getSpeechOkPrefix(synthesize, npcName));
+            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName));
         } else if (expressionOk) {
             // ③ 표정 O + 음성 X: 1차 비스포일러 재도전 힌트 / 2차+ 모범 발화 힌트
-            clips.add(coachingAudioCache.getExpressionOkPrefix(synthesize));
+            clips.add(coachingAudioCache.getExpressionOkPrefix(synthesize, npcName));
             clips.add(resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer));
         } else {
             // ④ 표정 X + 음성 X: [부위별 표정 보정] + [1차 비스포일러 또는 2차+ 모범 발화 힌트]
-            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize));
+            clips.add(coachingAudioCache.getExpressionCoachingClip(cue, synthesize, npcName));
             clips.add(resolveSpeechFeedbackClip(sessionId, scenario, synthesize, revealModelAnswer));
         }
         return List.copyOf(clips);
@@ -332,14 +335,16 @@ public class VideoLetterService {
         if (revealModelAnswer) {
             return coachingAudioCache.getOrSynthesizeSpeechHint(sessionId, scenario, synthesize);
         }
-        return coachingAudioCache.getSpeechRetryNudgeClip(scenario.targetEmotion(), synthesize);
+        return coachingAudioCache.getSpeechRetryNudgeClip(scenario.targetEmotion(), synthesize, scenario.npcName());
     }
 
-    private FeedbackAudioClip ensureClipAudio(FeedbackAudioClip clip, boolean synthesize) {
+    private FeedbackAudioClip ensureClipAudio(
+            FeedbackAudioClip clip, boolean synthesize, String npcName, EmotionType emotion
+    ) {
         if (!synthesize || clip.audioBase64() != null) {
             return clip;
         }
-        return coachingAudioCache.synthesizeClip(clip.kind(), clip.text(), true);
+        return coachingAudioCache.synthesizeClip(clip.kind(), clip.text(), true, npcName, emotion);
     }
 
     private VideoLetterEvaluateResponse buildAndRecordExceptionResponse(

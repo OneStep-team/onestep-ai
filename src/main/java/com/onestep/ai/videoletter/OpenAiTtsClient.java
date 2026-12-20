@@ -1,5 +1,6 @@
 package com.onestep.ai.videoletter;
 
+import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.config.GmsAiProperties;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -21,7 +22,7 @@ import org.springframework.web.client.RestClient;
  * 영상편지 표정/발화 불일치 시 텍스트 피드백과 함께 MP3 바이트를 생성해 FE가 50% 이하 볼륨으로 재생한다.
  */
 @Component
-public class OpenAiTtsClient {
+public class OpenAiTtsClient implements TtsClient {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiTtsClient.class);
     private static final int TTS_TIMEOUT_SECONDS = 8;
@@ -40,7 +41,13 @@ public class OpenAiTtsClient {
         this.aiAsyncExecutor = aiAsyncExecutor;
     }
 
+    @Override
     public Optional<byte[]> synthesizeFriendlyFeedback(String text) {
+        return synthesizeFriendlyFeedback(text, null, null);
+    }
+
+    @Override
+    public Optional<byte[]> synthesizeFriendlyFeedback(String text, String npcName, EmotionType emotion) {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
@@ -52,7 +59,7 @@ public class OpenAiTtsClient {
                 "model", properties.ttsModel(),
                 "voice", "nova",
                 "input", text.trim(),
-                "instructions", "초등학생 또래 친구처럼 다정하고 부드럽고 천천히 격려하듯이 말해 주세요.",
+                "instructions", resolveInstructions(emotion),
                 "response_format", "mp3"
         );
 
@@ -89,5 +96,18 @@ public class OpenAiTtsClient {
                     properties.ttsModel(), ex.getMessage());
             return Optional.empty();
         }
+    }
+
+    private static String resolveInstructions(EmotionType emotion) {
+        if (emotion == null) {
+            return "초등학생 또래 친구처럼 다정하고 부드럽고 천천히 격려하듯이 말해 주세요.";
+        }
+        return switch (emotion) {
+            case HAPPY -> "초등학생 또래 친구처럼 밝고 경쾌하고 신난 목소리로, 또렷하고 천천히 격려하듯이 말해 주세요.";
+            case SAD -> "초등학생 또래 친구처럼 차분하고 따뜻하며 아주 천천히 위로하는 목소리로 말해 주세요.";
+            case ANGRY -> "초등학생 또래 친구처럼 속상한 마음에 진심으로 공감하고 편들어 주듯 힘 있지만 부드럽게 말해 주세요.";
+            case SURPRISED -> "초등학생 또래 친구처럼 깜짝 놀란 생동감과 다정한 호기심을 담아 또렷하게 말해 주세요.";
+            case NEUTRAL -> "초등학생 또래 친구처럼 편안하고 안정적이며 천천히 또렷하게 말해 주세요.";
+        };
     }
 }

@@ -49,6 +49,7 @@ export function createVoiceActivityDetector({
   const timings = getLevelTimings(commLevel);
 
   let state = 'CALIBRATING'; // CALIBRATING | LISTENING | SPEAKING | ENDED | NO_RESPONSE
+  let calibrated = false;
   let startMs = null;
   let lastMs = null;
   let listenStartMs = null;
@@ -84,6 +85,7 @@ export function createVoiceActivityDetector({
         if (timestampMs - startMs >= ambientCalibrationMs) {
           const avgAmbient = ambientCount > 0 ? ambientSum / ambientCount : 0;
           threshold = Math.max(minThreshold, avgAmbient + noiseMargin);
+          calibrated = true;
           state = 'LISTENING';
           listenStartMs = timestampMs;
         }
@@ -93,6 +95,9 @@ export function createVoiceActivityDetector({
       const activeVoice = rms >= threshold;
 
       if (state === 'LISTENING') {
+        if (listenStartMs === null) {
+          listenStartMs = timestampMs;
+        }
         const stepMs = deltaMs > 0 ? deltaMs : 50;
         activeListenElapsedMs += stepMs;
         if (activeVoice) {
@@ -130,12 +135,30 @@ export function createVoiceActivityDetector({
 
     reset() {
       state = 'CALIBRATING';
+      calibrated = false;
       startMs = null;
       lastMs = null;
       listenStartMs = null;
       ambientSum = 0;
       ambientCount = 0;
       threshold = minThreshold;
+      speechAccumMs = 0;
+      continuousSilenceMs = 0;
+      activeListenElapsedMs = 0;
+      speechStartLatencyMs = null;
+      speechDurationMs = 0;
+    },
+
+    resetForNextTurn() {
+      state = calibrated ? 'LISTENING' : 'CALIBRATING';
+      if (!calibrated) {
+        startMs = null;
+        ambientSum = 0;
+        ambientCount = 0;
+        threshold = minThreshold;
+      }
+      lastMs = null;
+      listenStartMs = null;
       speechAccumMs = 0;
       continuousSilenceMs = 0;
       activeListenElapsedMs = 0;

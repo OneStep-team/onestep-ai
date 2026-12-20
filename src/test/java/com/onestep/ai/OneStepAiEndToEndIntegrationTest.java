@@ -11,6 +11,7 @@ import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.common.model.ReportStatus;
 import com.onestep.ai.common.model.SessionStatus;
 import com.onestep.ai.common.model.TurnRole;
+import com.onestep.ai.config.ElevenLabsProperties;
 import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.dialogue.CreateDraftRequest;
 import com.onestep.ai.dialogue.CreateDraftResponse;
@@ -70,6 +71,9 @@ class OneStepAiEndToEndIntegrationTest {
     @Autowired
     private GmsAiProperties properties;
 
+    @Autowired
+    private ElevenLabsProperties elevenLabsProperties;
+
     @Test
     void executesCompleteOneStepAiLifecycleOverHttp() {
         RestClient client = RestClient.create("http://localhost:" + port);
@@ -80,6 +84,9 @@ class OneStepAiEndToEndIntegrationTest {
                 .uri("/api/ai/health")
                 .retrieve()
                 .body(AiHealthController.HealthResponse.class);
+        String expectedTts = elevenLabsProperties.isConfigured()
+                ? "elevenlabs:" + elevenLabsProperties.modelId()
+                : properties.ttsModel();
         assertThat(health).isNotNull();
         assertThat(health.status()).isEqualTo("UP");
         assertThat(health.models())
@@ -88,7 +95,7 @@ class OneStepAiEndToEndIntegrationTest {
                 .containsEntry("eval", properties.evalModel())
                 .containsEntry("report", properties.reportModel())
                 .containsEntry("stt", properties.sttModel())
-                .containsEntry("tts", properties.ttsModel());
+                .containsEntry("tts", expectedTts);
         assertThat(health.timeoutSeconds()).isEqualTo(properties.timeoutSeconds());
         assertThat(health.reportTimeoutSeconds()).isEqualTo(properties.reportTimeoutSeconds());
 

@@ -55,7 +55,10 @@ export async function preloadFaceLandmarker({
 export function useVideoLetterAi() {
   let rafId = null;
   let running = false;
+  let turnBusy = false;
   let isNpcSpeaking = false;
+  let turnState = 'IDLE';
+  let turnStateListener = null;
   let mediaRecorder = null;
   let currentAudioStream = null;
   let audioChunks = [];
@@ -68,6 +71,32 @@ export function useVideoLetterAi() {
   let currentVolumeLevel = 0;
   let activeRmsSum = 0;
   let activeRmsCount = 0;
+
+  function emitTurnState(nextState) {
+    if (turnState === nextState) {
+      return;
+    }
+    turnState = nextState;
+    if (typeof turnStateListener === 'function') {
+      turnStateListener(nextState);
+    }
+  }
+
+  function shouldEndCall(callbackResult) {
+    if (callbackResult === false) {
+      return true;
+    }
+    if (!callbackResult || typeof callbackResult !== 'object') {
+      return false;
+    }
+    if (typeof callbackResult.finished === 'boolean') {
+      return callbackResult.finished;
+    }
+    if (typeof callbackResult.continueCall === 'boolean') {
+      return !callbackResult.continueCall;
+    }
+    return Boolean(callbackResult.playEndingAnimation || callbackResult.isSuccess);
+  }
 
   function startRecorder(stream) {
     if (!stream || typeof MediaRecorder === 'undefined') {
@@ -109,11 +138,13 @@ export function useVideoLetterAi() {
     npcSide = 'LEFT',
     mirrorX = true,
     neutralBaseline = {},
+    continuous = true,
     onFrame = null,
     onVolume = null,
     onSpeechStarted = null,
     onAutoSpeechEnded = null,
-    onNoResponse = null
+    onNoResponse = null,
+    onTurnStateChange = null
   }) {
     if (running) {
       await stopAndBuildPayload();
@@ -133,7 +164,11 @@ export function useVideoLetterAi() {
     audioChunks = [];
     activeRmsSum = 0;
     activeRmsCount = 0;
+    turnBusy = false;
+    isNpcSpeaking = false;
+    turnStateListener = onTurnStateChange;
     running = true;
+    emitTurnState('CALIBRATING');
 
     startRecorder(currentAudioStream);
 
@@ -154,44 +189,127 @@ export function useVideoLetterAi() {
       const nowMs = performance.now();
 
       if (analyserNode && rmsBuffer && vad) {
-        analyserNode.getFloatTimeDomainData(rmsBuffer);
-        let sumSq = 0;
-        for (let i = 0; i < rmsBuffer.length; i++) {
-          sumSq += rmsBuffer[i] * rmsBuffer[i];
-        }
-        const rms = Math.sqrt(sumSq / rmsBuffer.length);
-        currentVolumeLevel = Math.min(1, rms * 8);
-        if (typeof onVolume === 'function') {
-          onVolume(currentVolumeLevel);
-        }
+        if (turnBusy) {
+          currentVolumeLevel = 0;
+          if (typeof onVolume === 'function') {
+            onVolume(0);
+          }
+        } else {
+          analyserNode.getFloatTimeDomainData(rmsBuffer);
+          let sumSq = 0;
+          for (let i = 0; i < rmsBuffer.length; i++) {
+            sumSq += rmsBuffer[i] * rmsBuffer[i];
+          }
+          const rms = Math.sqrt(sumSq / rmsBuffer.length);
+          currentVolumeLevel = Math.min(1, rms * 8);
+          if (typeof onVolume === 'function') {
+            onVolume(currentVolumeLevel);
+          }
 
-        const vadResult = vad.pushSample({ timestampMs: nowMs, rms, isNpcSpeaking });
-        if (!isNpcSpeaking && vadResult.state === 'SPEAKING') {
-          activeRmsSum += rms;
-          activeRmsCount++;
-        }
-        if (vadResult.event === 'SPEECH_STARTED') {
-          tracker.markSpeechStart(nowMs);
-          if (typeof onSpeechStarted === 'function') {
-            onSpeechStarted();
+          const vadResult = vad.pushSample({ timestampMs: nowMs, rms, isNpcSpeaking });
+          if (!isNpcSpeaking && vadResult.state === 'LISTENING') {
+            emitTurnState('LISTENING');
           }
-        } else if (vadResult.event === 'SPEECH_ENDED') {
-          const payload = await stopAndBuildPayload();
-          if (typeof onAutoSpeechEnded === 'function') {
-            onAutoSpeechEnded(payload);
+          if (!isNpcSpeaking && vadResult.state === 'SPEAKING') {
+            activeRmsSum += rms;
+            activeRmsCount++;
           }
-          return;
-        } else if (vadResult.event === 'NO_RESPONSE') {
-          if (typeof onNoResponse === 'function') {
-            onNoResponse(tracker.summarize({ audioDetected: false }));
+          if (vadResult.event === 'SPEECH_STARTED') {
+            tracker.markSpeechStart(nowMs);
+            emitTurnState('SPEAKING');
+            if (typeof onSpeechStarted === 'function') {
+              onSpeechStarted();
+            }
+          } else if (vadResult.event === 'SPEECH_ENDED') {
+            if (!continuous) {
+              const payload = await stopAndBuildPayload();
+              if (typeof onAutoSpeechEnded === 'function') {
+                await onAutoSpeechEnded(payload);
+              }
+              return;
+            }
+            turnBusy = true;
+            isNpcSpeaking = true;
+            emitTurnState('EVALUATING');
+            const payload = await extractTurnPayload();
+            if (!running) {
+              return;
+            }
+            rafId = requestAnimationFrame(tick);
+            try {
+              const cbResult = typeof onAutoSpeechEnded === 'function'
+                ? await onAutoSpeechEnded(payload)
+                : null;
+              if (!running) {
+                return;
+              }
+              if (shouldEndCall(cbResult)) {
+                await stopAndBuildPayload();
+                return;
+              }
+              tracker.reset();
+              vad.resetForNextTurn();
+              audioChunks = [];
+              activeRmsSum = 0;
+              activeRmsCount = 0;
+              startRecorder(currentAudioStream);
+              isNpcSpeaking = false;
+              turnBusy = false;
+              emitTurnState('LISTENING');
+            } catch (err) {
+              if (running) {
+                tracker.reset();
+                vad.resetForNextTurn();
+                audioChunks = [];
+                activeRmsSum = 0;
+                activeRmsCount = 0;
+                startRecorder(currentAudioStream);
+                isNpcSpeaking = false;
+                turnBusy = false;
+                emitTurnState('LISTENING');
+              }
+              throw err;
+            }
+            return;
+          } else if (vadResult.event === 'NO_RESPONSE') {
+            turnBusy = true;
+            isNpcSpeaking = true;
+            const summary = tracker.summarize({ audioDetected: false });
+            discardActiveRecorder();
+            audioChunks = [];
+            activeRmsSum = 0;
+            activeRmsCount = 0;
+            rafId = requestAnimationFrame(tick);
+            try {
+              const noRespResult = typeof onNoResponse === 'function'
+                ? await onNoResponse(summary)
+                : null;
+              if (!running) {
+                return;
+              }
+              if (shouldEndCall(noRespResult)) {
+                await stopAndBuildPayload();
+                return;
+              }
+              vad.reset();
+              tracker.reset();
+              startRecorder(currentAudioStream);
+              isNpcSpeaking = false;
+              turnBusy = false;
+              emitTurnState('CALIBRATING');
+            } catch (err) {
+              if (running) {
+                vad.reset();
+                tracker.reset();
+                startRecorder(currentAudioStream);
+                isNpcSpeaking = false;
+                turnBusy = false;
+                emitTurnState('CALIBRATING');
+              }
+              throw err;
+            }
+            return;
           }
-          vad.reset();
-          tracker.reset();
-          discardActiveRecorder();
-          audioChunks = [];
-          activeRmsSum = 0;
-          activeRmsCount = 0;
-          startRecorder(currentAudioStream);
         }
       }
 
@@ -210,30 +328,25 @@ export function useVideoLetterAi() {
           faceDetected,
           blendshapes,
           landmarks,
-          isNpcSpeaking
+          isNpcSpeaking: isNpcSpeaking || turnBusy
         });
 
         if (typeof onFrame === 'function') {
           onFrame(latestFrameMetrics);
         }
       }
-      rafId = requestAnimationFrame(tick);
+      if (running) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
     rafId = requestAnimationFrame(tick);
   }
 
-  async function stopAndBuildPayload() {
-    running = false;
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-
+  async function extractTurnPayload() {
     let audioBlob = null;
     const activeRecorder = mediaRecorder;
     mediaRecorder = null;
-    currentAudioStream = null;
     if (activeRecorder && activeRecorder.state !== 'inactive') {
       audioBlob = await new Promise((resolve) => {
         activeRecorder.onstop = () => {
@@ -241,12 +354,6 @@ export function useVideoLetterAi() {
         };
         activeRecorder.stop();
       });
-    }
-
-    if (audioContext && audioContext.state !== 'closed') {
-      await audioContext.close().catch(() => {});
-      audioContext = null;
-      analyserNode = null;
     }
 
     const summary = tracker
@@ -273,6 +380,10 @@ export function useVideoLetterAi() {
     const avgVoiceRms = activeRmsCount > 0 ? Math.round((activeRmsSum / activeRmsCount) * 10000) / 10000 : null;
     const lowVolumeDetected = activeRmsCount > 0 && avgVoiceRms < 0.045;
 
+    audioChunks = [];
+    activeRmsSum = 0;
+    activeRmsCount = 0;
+
     return {
       metrics: {
         ...summary,
@@ -285,6 +396,28 @@ export function useVideoLetterAi() {
     };
   }
 
+  async function stopAndBuildPayload() {
+    running = false;
+    turnBusy = false;
+    isNpcSpeaking = false;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+
+    currentAudioStream = null;
+    const payload = await extractTurnPayload();
+
+    if (audioContext && audioContext.state !== 'closed') {
+      await audioContext.close().catch(() => {});
+      audioContext = null;
+      analyserNode = null;
+    }
+
+    emitTurnState('ENDED');
+    return payload;
+  }
+
   /**
    * NF1307 준수: AI 서버에서 받은 캐시 음성 배열을 볼륨 50% 이하로 순서대로 재생한다.
    * 재생 동안 VAD를 자동 일시정지(isNpcSpeaking=true)해 NPC 음성을 아동 말로 오인하지 않는다.
@@ -293,6 +426,9 @@ export function useVideoLetterAi() {
     const safeVolume = Math.min(0.5, Math.max(0, Number(requestedVolume) || 0.5));
     const list = Array.isArray(clips) ? clips : [clips];
 
+    if (running && turnBusy) {
+      emitTurnState('FEEDBACK');
+    }
     isNpcSpeaking = true;
     try {
       for (const item of list) {
@@ -310,7 +446,7 @@ export function useVideoLetterAi() {
         });
       }
     } finally {
-      isNpcSpeaking = false;
+      isNpcSpeaking = turnBusy;
     }
   }
 
@@ -320,7 +456,13 @@ export function useVideoLetterAi() {
     startMeasurement: startHandsFreeSession,
     submitNow: stopAndBuildPayload,
     stopByUser: stopAndBuildPayload,
+    stopCall: stopAndBuildPayload,
     stopAndBuildPayload,
+    setNpcSpeaking: (speaking) => {
+      isNpcSpeaking = Boolean(speaking);
+    },
+    isRunning: () => running,
+    getTurnState: () => turnState,
     playFeedbackAudioSequence,
     playFeedbackAudio: (base64, mimeType, vol) =>
       playFeedbackAudioSequence([{ audioBase64: base64, mimeType }], vol),

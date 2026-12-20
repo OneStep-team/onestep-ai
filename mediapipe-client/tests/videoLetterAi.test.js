@@ -405,6 +405,246 @@ test('NO_RESPONSE 후 MediaRecorder를 재시작해 새 WebM 헤더부터 정상
     assert.ok(endedPayload);
     assert.equal(endedPayload.audioBlob.parts[0].tag, 'HEADER_2');
     assert.ok(endedPayload.audioBlob.parts.some((p) => p.tag === 'SPEECH_11900'));
+    await ai.stopCall();
+  } finally {
+    globalThis.performance = origPerf;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.AudioContext = origAudioContext;
+    globalThis.MediaRecorder = origMediaRecorder;
+    globalThis.Blob = origBlob;
+  }
+});
+
+test('vad.resetForNextTurn()은 보정 임계치를 유지한 채 2차 턴 NO_RESPONSE를 정상 감지한다', () => {
+  const vad = createVoiceActivityDetector({ commLevel: 3, ambientCalibrationMs: 300, noiseMargin: 0.03 });
+  vad.pushSample({ timestampMs: 0, rms: 0.02 });
+  const calibratedRes = vad.pushSample({ timestampMs: 350, rms: 0.02 });
+  assert.equal(calibratedRes.state, 'LISTENING');
+  const savedThreshold = vad.getThreshold();
+  assert.ok(savedThreshold >= 0.049);
+
+  // 1차 발화 및 종료
+  vad.pushSample({ timestampMs: 450, rms: 0.12 });
+  vad.pushSample({ timestampMs: 700, rms: 0.12 });
+  vad.pushSample({ timestampMs: 800, rms: 0.005 });
+  const ended = vad.pushSample({ timestampMs: 4000, rms: 0.005 });
+  assert.equal(ended.event, 'SPEECH_ENDED');
+
+  // 2차 턴 리셋: 재보정 없이 LISTENING 유지 + threshold 유지
+  vad.resetForNextTurn();
+  assert.equal(vad.getState(), 'LISTENING');
+  assert.equal(vad.getThreshold(), savedThreshold);
+
+  // 10초 무응답 시 NO_RESPONSE 정상 트리거
+  vad.pushSample({ timestampMs: 5000, rms: 0.005 });
+  vad.pushSample({ timestampMs: 10500, rms: 0.005 });
+  const noResp = vad.pushSample({ timestampMs: 15500, rms: 0.005 });
+  assert.equal(noResp.event, 'NO_RESPONSE');
+});
+
+test('연속 영상통화 모드에서 피드백 중 카메라/AudioContext를 유지하고 2턴 완료 시에만 종료한다', async () => {
+  const origPerf = globalThis.performance;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origAudioContext = globalThis.AudioContext;
+  const origMediaRecorder = globalThis.MediaRecorder;
+  const origBlob = globalThis.Blob;
+
+  let nowMs = 0;
+  let nextTick = null;
+  let rmsSample = 0.002;
+  let seq = 0;
+  let audioCtxInstance = null;
+  const recorders = [];
+
+  globalThis.performance = { now: () => nowMs };
+  globalThis.requestAnimationFrame = (fn) => {
+    nextTick = fn;
+    return ++seq;
+  };
+  globalThis.cancelAnimationFrame = () => {
+    nextTick = null;
+  };
+  globalThis.AudioContext = class {
+    constructor() {
+      this.state = 'running';
+      audioCtxInstance = this;
+    }
+    createMediaStreamSource() {
+      return { connect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 8,
+        getFloatTimeDomainData(buf) {
+          buf.fill(rmsSample);
+        }
+      };
+    }
+    async close() {
+      this.state = 'closed';
+    }
+  };
+  globalThis.MediaRecorder = class {
+    constructor() {
+      this.id = recorders.length + 1;
+      this.state = 'inactive';
+      this.mimeType = 'audio/webm';
+      this.ondataavailable = null;
+      this.onstop = null;
+      recorders.push(this);
+    }
+    start() {
+      this.state = 'recording';
+      if (this.ondataavailable) {
+        this.ondataavailable({ data: { size: 10, tag: `HEADER_${this.id}` } });
+      }
+    }
+    emitSpeechChunk(tag) {
+      if (this.ondataavailable && this.state === 'recording') {
+        this.ondataavailable({ data: { size: 20, tag } });
+      }
+    }
+    stop() {
+      this.state = 'inactive';
+      if (this.onstop) {
+        this.onstop();
+      }
+    }
+  };
+  globalThis.Blob = class {
+    constructor(parts, opts) {
+      this.parts = parts;
+      this.type = opts?.type;
+      this.size = parts.reduce((acc, p) => acc + (p.size || 0), 0);
+    }
+  };
+
+  try {
+    const ai = useVideoLetterAi();
+    const videoEl = { readyState: 2, currentTime: 0 };
+    const mockLandmarker = {
+      detectForVideo: () => ({
+        faceLandmarks: [[{ x: 0.5, y: 0.5 }, { x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }]],
+        faceBlendshapes: [{ categories: [{ categoryName: 'mouthSmileLeft', score: 0.85 }, { categoryName: 'mouthSmileRight', score: 0.85 }] }]
+      })
+    };
+
+    const turnStates = [];
+    const payloads = [];
+    let frameCount = 0;
+    let speechStartCount = 0;
+    let resolveTurn1 = null;
+
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: {},
+      landmarker: mockLandmarker,
+      commLevel: 3, // vadSilenceEnd=3000ms
+      targetEmotion: 'HAPPY',
+      continuous: true,
+      onTurnStateChange: (s) => turnStates.push(s),
+      onFrame: () => {
+        frameCount++;
+      },
+      onSpeechStarted: () => {
+        speechStartCount++;
+      },
+      onAutoSpeechEnded: async (payload) => {
+        payloads.push(payload);
+        if (payloads.length === 1) {
+          await new Promise((resolve) => {
+            resolveTurn1 = resolve;
+          });
+          return { finished: false };
+        }
+        return { finished: true };
+      }
+    });
+
+    // 1) 보정 (0 -> 600ms)
+    rmsSample = 0.002;
+    for (const t of [0, 600]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+    }
+
+    // 2) 1차 발화 및 침묵 종료
+    rmsSample = 0.12;
+    for (const t of [700, 1000]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+      recorders[0].emitSpeechChunk(`T1_${t}`);
+    }
+    rmsSample = 0.002;
+    nowMs = 1100;
+    videoEl.currentTime = 1.1;
+    await nextTick();
+
+    // 1차 SPEECH_ENDED 발생 (비동기 콜백 대기 시작)
+    nowMs = 4300;
+    videoEl.currentTime = 4.3;
+    const turn1TickPromise = nextTick();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].audioBlob.parts[0].tag, 'HEADER_1');
+    assert.equal(audioCtxInstance.state, 'running');
+    assert.equal(ai.isRunning(), true);
+    assert.equal(ai.getTurnState(), 'EVALUATING');
+
+    // 피드백 대기 중에도 프레임 추적은 유지되고 큰 에코 소리(0.20)는 무시된다
+    const framesBeforeFeedback = frameCount;
+    rmsSample = 0.20;
+    nowMs = 4800;
+    videoEl.currentTime = 4.8;
+    await nextTick();
+    nowMs = 5200;
+    videoEl.currentTime = 5.2;
+    await nextTick();
+    assert.equal(frameCount, framesBeforeFeedback + 2);
+    assert.equal(speechStartCount, 1);
+
+    // 1차 콜백 완료({ finished: false }) -> 재보정 없이 즉시 새 녹음기로 LISTENING 복귀
+    resolveTurn1();
+    await turn1TickPromise;
+
+    assert.equal(audioCtxInstance.state, 'running');
+    assert.equal(ai.isRunning(), true);
+    assert.equal(ai.getTurnState(), 'LISTENING');
+    assert.equal(recorders.length, 2);
+    assert.equal(recorders[1].state, 'recording');
+
+    // 3) 2차 발화(재보정 500ms 없이 즉시 감지!) 및 종료
+    rmsSample = 0.14;
+    for (const t of [5300, 5600]) {
+      nowMs = t;
+      videoEl.currentTime = t / 1000;
+      await nextTick();
+      recorders[1].emitSpeechChunk(`T2_${t}`);
+    }
+    assert.equal(speechStartCount, 2);
+
+    rmsSample = 0.002;
+    nowMs = 5700;
+    videoEl.currentTime = 5.7;
+    await nextTick();
+    nowMs = 8900;
+    videoEl.currentTime = 8.9;
+    await nextTick();
+
+    assert.equal(payloads.length, 2);
+    assert.equal(payloads[1].audioBlob.parts[0].tag, 'HEADER_2');
+    assert.ok(payloads[1].audioBlob.parts.some((p) => p.tag === 'T2_5600'));
+    assert.equal(audioCtxInstance.state, 'closed');
+    assert.equal(ai.isRunning(), false);
+    assert.equal(ai.getTurnState(), 'ENDED');
+    assert.ok(turnStates.includes('EVALUATING'));
+    assert.ok(turnStates.includes('ENDED'));
   } finally {
     globalThis.performance = origPerf;
     globalThis.requestAnimationFrame = origRaf;

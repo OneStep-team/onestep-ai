@@ -26,20 +26,24 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
    // 동시에 BE → POST /api/ai/video-letter/sessions/{sessionId}/prepare & GET /coaching-pack 호출
    // 아동이 [영상편지 시작하기] 버튼을 누를 때까지 화면 고정
    ```
-2. **`SCR-SES-003` (영상편지 화면, 예: 좌측 NPC / 우측 아동 카메라)**
+2. **`SCR-SES-003` (영상편지 50:50 분할 화면 — 끊김 없는 연속 영상통화 기본 `continuous: true`)**
    ```js
    const ai = useVideoLetterAi();
 
    // 진입 즉시 사전 합성된 NPC 인사 음성 재생 (재생 동안 VAD 자동 일시정지)
    await ai.playFeedbackAudio(prepareResp.greetingAudioBase64, prepareResp.audioMimeType, 0.45);
 
-   // 핸즈프리 측정 시작
+   // 핸즈프리 연속 측정 시작: 피드백 재생 중에도 카메라/FaceLandmarker/AudioContext가 끊기지 않음
    await ai.startHandsFreeSession({
      videoElement: videoRef.value,
      audioStream,
      commLevel: child.commLevel,
      targetEmotion: topic.npcEmotion,
      npcSide: 'LEFT',
+     continuous: true,
+     onTurnStateChange: (state) => {
+       // 'CALIBRATING' | 'LISTENING' | 'SPEAKING' | 'EVALUATING' | 'FEEDBACK' | 'ENDED'
+     },
      onFrame: (m) => { /* 실시간 표정/눈맞춤 배지 및 얼굴 이탈 안내 */ },
      onVolume: (v) => { /* 음량 게이지(0~1) 표시 */ },
      onAutoSpeechEnded: async ({ metrics, audioBlob }) => {
@@ -50,9 +54,14 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
        if (evalResult.feedbackAudios?.length) {
          await ai.playFeedbackAudioSequence(evalResult.feedbackAudios, 0.45);
        }
+       // { finished: true } 반환 시 통화 종료, false면 버튼 조작 없이 즉시 다음 시도 대기
+       return { finished: Boolean(evalResult.isSuccess || evalResult.attemptNo >= 3) };
      },
-     onNoResponse: (metrics) => { /* NO_RESPONSE 안내 처리 */ }
+     onNoResponse: async (metrics) => { /* NO_RESPONSE 안내 처리 (재생 중 에코 차단) */ }
    });
+
+   // 아동이 종료 버튼을 누르거나 화면을 떠날 때(unmount)
+   await ai.stopCall();
    ```
 
 ## 단위 테스트 실행 (Node 22)

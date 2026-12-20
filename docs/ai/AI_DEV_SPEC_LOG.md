@@ -627,3 +627,17 @@ CREATE TABLE child_learning_profiles (
 | `NF1305` | 영상·아동 개인정보 보호 | 브라우저 개발자 도구 Network 탭 기준 카메라 원본 영상 미전송 확인 | **코드 검증 PASS** *(실브라우저 Network 캡처는 FE 병합 후)* | 2026-12-16 `mediapipe-client`·`/evaluate-audio` 요청에 오디오+표정/눈맞춤 수치 JSON만 전송 확인 (최종 브라우저 DevTools 캡처는 FE 병합 후 수행) |
 | `NF1306` | 아동 응답 안전성 | 위험 검사 및 JSON 형식 검증 통과 응답만 노출, 실패 시 안전 문구/기본 콘텐츠 대체 | **완료 (PASS)** | 2026-12-16 `ChildSafeJsonOutputGuardrailTest` 4/4 + `DialogueDraftValidatorTest` 4/4 + `SafetyInputGuardrailTest` 2/2 + `SafetyGuardServiceTest` 2/2 + `ReportResponseParserTest` 2/2 + `GrowthReportServiceTest` 2/2 + `OneStepAiEndToEndIntegrationTest` 1/1 + 전체 `./gradlew test` **97/97 PASS** *(라이브 5 skipped)* |
 | `NF1308` | 장애 대응 (가용성) | 외부 AI API 오류 또는 10초 타임아웃 시 장소별 기본 콘텐츠로 대체 (화면 멈춤 없음) | **PASS (단위·통합 기반)** | 2026-12-16 `AiResilientExecutorTest` 4/4, `FallbackContentLoaderTest` 4/4, `AiHealthControllerTest` 3/3, `GmsLiveSmokeTest` 1/1 (`3,507ms`) PASS |
+
+---
+
+## 10. 추가 고도화 기록 (2026-12-20)
+
+- **ElevenLabs TTS (`eleven_flash_v2_5`) 연동 (`TtsClient`, `ElevenLabsProperties`, `ElevenLabsTtsClient`)**:
+  - `POST /text-to-speech/{voiceId}?output_format=mp3_44100_128`, `model_id=eleven_flash_v2_5`, `language_code=ko`, `voice_settings(stability=0.5, similarity_boost=0.75, style=0.0, speed=0.95)`.
+  - NPC별(`지유`/`민수`/기본) 보이스 ID 라우팅 지원, 전역 코칭 캐시 키를 `voiceKeyFor(npcName):{key}`로 분리(미설정/단일 보이스 시 `"default"` 공유).
+  - `ELEVENLABS_API_KEY` 및 보이스 ID 미설정·타임아웃·호출 실패 시 기존 `OpenAiTtsClient` (`gpt-4o-mini-tts`)로 자동 폴백.
+  - 감정별 `voice_settings` 차등 적용(방식 A: `HAPPY` 0.40/0.98, `SAD` 0.60/0.88, `ANGRY` 0.42/0.94, `SURPRISED` 0.38/0.98, `NEUTRAL` 0.55/0.93) 및 `OpenAiTtsClient` 폴백 감정 지시문 연동.
+  - `GET /api/ai/health`의 `models.tts`는 활성 시 `"elevenlabs:eleven_flash_v2_5"`, 미설정 시 기존 `gpt-4o-mini-tts` 표시. `GET /api/ai/video-letter/coaching-pack?npcName=` 선택 파라미터 추가(하위 호환 100%).
+- **끊김 없는 연속 영상통화 모드 (`mediapipe-client/`)**:
+  - `voiceActivityDetector.js`: `resetForNextTurn()` 추가로 보정된 주변 소음 임계치를 유지한 채 2·3차 시도를 대기 없이 즉시 `LISTENING`으로 재개 (`listenStartMs` 첫 샘플 재초기화로 `NO_RESPONSE` 정상 감지 보장).
+  - `useVideoLetterAi.js`: `continuous = true` 기본값 적용. `SPEECH_ENDED` 시 카메라/`RAF`/MediaPipe `onFrame`/`AudioContext`를 유지하고 현재 턴 `MediaRecorder`만 회수해 평가·피드백 재생 중에도 화면이 끊기지 않음(`turnBusy`로 에코 차단). 콜백이 `{ finished: true }`를 반환하거나 `stopCall()` 호출 시에만 종료, 그 외에는 새 `MediaRecorder`로 자동 다음 시도 진행. `onTurnStateChange` 상태 콜백 및 `stopCall`/`setNpcSpeaking`/`isRunning`/`getTurnState` 노출.

@@ -2,6 +2,7 @@ package com.onestep.ai.client;
 
 import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.PlaceCode;
+import com.onestep.ai.config.ElevenLabsProperties;
 import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.fallback.FallbackContentLoader;
 import dev.langchain4j.model.chat.ChatModel;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiHealthController {
 
     private final GmsAiProperties properties;
+    private final ElevenLabsProperties elevenLabsProperties;
     private final ChatModel chatDialogueModel;
     private final AiResilientExecutor resilientExecutor;
     private final ChildSafeJsonOutputGuardrail outputGuardrail;
@@ -28,12 +30,14 @@ public class AiHealthController {
 
     public AiHealthController(
             GmsAiProperties properties,
+            ElevenLabsProperties elevenLabsProperties,
             @Qualifier("chatDialogueModel") ChatModel chatDialogueModel,
             AiResilientExecutor resilientExecutor,
             ChildSafeJsonOutputGuardrail outputGuardrail,
             FallbackContentLoader fallbackContentLoader
     ) {
         this.properties = properties;
+        this.elevenLabsProperties = elevenLabsProperties;
         this.chatDialogueModel = chatDialogueModel;
         this.resilientExecutor = resilientExecutor;
         this.outputGuardrail = outputGuardrail;
@@ -42,6 +46,9 @@ public class AiHealthController {
 
     @GetMapping("/health")
     public HealthResponse health() {
+        String activeTtsModel = elevenLabsProperties.isConfigured()
+                ? "elevenlabs:" + elevenLabsProperties.modelId()
+                : properties.ttsModel();
         return new HealthResponse(
                 "UP",
                 properties.baseUrl(),
@@ -51,7 +58,7 @@ public class AiHealthController {
                         "eval", properties.evalModel(),
                         "report", properties.reportModel(),
                         "stt", properties.sttModel(),
-                        "tts", properties.ttsModel()
+                        "tts", activeTtsModel
                 ),
                 properties.timeoutSeconds(),
                 properties.reportTimeoutSeconds(),

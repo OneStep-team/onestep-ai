@@ -51,7 +51,7 @@ class VideoLetterServiceTest {
             boolean mockEnabled,
             ChatModel evalModel,
             WhisperSttClient sttClient,
-            OpenAiTtsClient ttsClient
+            TtsClient ttsClient
     ) {
         return createBundle("", mockEnabled, evalModel, sttClient, ttsClient);
     }
@@ -61,7 +61,7 @@ class VideoLetterServiceTest {
             boolean mockEnabled,
             ChatModel evalModel,
             WhisperSttClient sttClient,
-            OpenAiTtsClient ttsClient
+            TtsClient ttsClient
     ) {
         GmsAiProperties props = new GmsAiProperties(
                 apiKey, null, null, null, null, null, null, null, 5, 60, mockEnabled, false
@@ -98,7 +98,8 @@ class VideoLetterServiceTest {
     void shortCircuitsOnExceptionsAndRiskSpeechAndDoesNotCountNoResponseAsWrong() {
         ChatModel evalModel = mock(ChatModel.class);
         WhisperSttClient sttClient = mock(WhisperSttClient.class);
-        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+        TtsClient ttsClient = mock(TtsClient.class);
+        when(ttsClient.voiceKeyFor(any())).thenReturn("default");
         TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
 
         VideoLetterEvaluateResponse noResp = bundle.service().evaluate(new VideoLetterEvaluateRequest(
@@ -162,8 +163,9 @@ class VideoLetterServiceTest {
     void handlesAllFourExpressionSpeechCombinationsWithScenarioAudioAndAccumulatesWrongHistory() {
         ChatModel evalModel = mock(ChatModel.class);
         WhisperSttClient sttClient = mock(WhisperSttClient.class);
-        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
-        when(ttsClient.synthesizeFriendlyFeedback(anyString()))
+        TtsClient ttsClient = mock(TtsClient.class);
+        when(ttsClient.voiceKeyFor(any())).thenReturn("default");
+        when(ttsClient.synthesizeFriendlyFeedback(anyString(), any(), any()))
                 .thenReturn(Optional.of("MOCK_MP3".getBytes(StandardCharsets.UTF_8)));
 
         TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
@@ -188,7 +190,7 @@ class VideoLetterServiceTest {
         assertThat(prep.greetingText()).contains("하늘").contains("지유").contains("생일 케이크 사는 날");
         assertThat(prep.timings().vadSilenceEndMs()).isEqualTo(3500);
         // 말하기 힌트(SCENARIO_SPEECH_HINT) TTS는 prepare 시 사전 합성하지 않는다
-        verify(ttsClient, never()).synthesizeFriendlyFeedback(prep.speechHintText());
+        verify(ttsClient, never()).synthesizeFriendlyFeedback(prep.speechHintText(), "지유", EmotionType.HAPPY);
 
         // Case B: 표정 X + 음성 O (1차 시도)
         VideoLetterEvaluateResponse caseB = bundle.service().evaluate(new VideoLetterEvaluateRequest(
@@ -204,7 +206,7 @@ class VideoLetterServiceTest {
                 .containsExactly("SPEECH_OK_PREFIX", "EXPRESSION_COACHING");
         assertThat(caseB.expressionWrongCount()).isEqualTo(1);
         assertThat(caseB.speechWrongCount()).isEqualTo(0);
-        verify(ttsClient, never()).synthesizeFriendlyFeedback(prep.speechHintText());
+        verify(ttsClient, never()).synthesizeFriendlyFeedback(prep.speechHintText(), "지유", EmotionType.HAPPY);
 
         // Case C: 표정 O + 음성 X (2차 시도 -> 모범 답안 제시 + 이때 말하기 힌트 TTS 1회 지연 합성!)
         VideoLetterEvaluateResponse caseC = bundle.service().evaluate(new VideoLetterEvaluateRequest(
@@ -222,7 +224,7 @@ class VideoLetterServiceTest {
         assertThat(caseC.feedbackAudios()).extracting(FeedbackAudioClip::kind)
                 .containsExactly("EXPRESSION_OK_PREFIX", "SCENARIO_SPEECH_HINT");
         assertThat(caseC.feedbackAudios().get(1).audioBase64()).isNotBlank();
-        verify(ttsClient, times(1)).synthesizeFriendlyFeedback(prep.speechHintText());
+        verify(ttsClient, times(1)).synthesizeFriendlyFeedback(prep.speechHintText(), "지유", EmotionType.HAPPY);
         assertThat(caseC.expressionWrongCount()).isEqualTo(1);
         assertThat(caseC.speechWrongCount()).isEqualTo(1);
         assertThat(caseC.totalWrongCount()).isEqualTo(2);
@@ -249,8 +251,9 @@ class VideoLetterServiceTest {
     void caseDCombinesExpressionCueAndNonSpoilerRetryOnAttempt1ThenScenarioHintOnAttempt2() {
         ChatModel evalModel = mock(ChatModel.class);
         WhisperSttClient sttClient = mock(WhisperSttClient.class);
-        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
-        when(ttsClient.synthesizeFriendlyFeedback(anyString()))
+        TtsClient ttsClient = mock(TtsClient.class);
+        when(ttsClient.voiceKeyFor(any())).thenReturn("default");
+        when(ttsClient.synthesizeFriendlyFeedback(anyString(), any(), any()))
                 .thenReturn(Optional.of("MOCK_MP3".getBytes(StandardCharsets.UTF_8)));
 
         TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
@@ -299,7 +302,7 @@ class VideoLetterServiceTest {
         WhisperSttClient sttClient = mock(WhisperSttClient.class);
         when(sttClient.transcribeWithResult(any(), any(), any(), any()))
                 .thenReturn(WhisperSttClient.SttResult.empty());
-        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+        TtsClient ttsClient = mock(TtsClient.class);
 
         TestBundle liveLikeBundle = createBundle("dummy-key", false, evalModel, sttClient, ttsClient);
 
@@ -331,7 +334,7 @@ class VideoLetterServiceTest {
         WhisperSttClient sttClient = mock(WhisperSttClient.class);
         when(sttClient.transcribeWithResult(any(), any(), any(), any()))
                 .thenReturn(WhisperSttClient.SttResult.failed("400 Bad Request"));
-        OpenAiTtsClient ttsClient = mock(OpenAiTtsClient.class);
+        TtsClient ttsClient = mock(TtsClient.class);
 
         TestBundle liveLikeBundle = createBundle("dummy-key", false, evalModel, sttClient, ttsClient);
         VideoLetterEvaluateRequest request = new VideoLetterEvaluateRequest(

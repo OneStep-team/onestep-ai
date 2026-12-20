@@ -25,3 +25,17 @@ ai:
     report-timeout-seconds: ${AI_REPORT_TIMEOUT_SECONDS:60}
     mock-enabled: ${AI_MOCK_ENABLED:false}
     log-requests: ${AI_LOG_REQUESTS:false}
+  tts:
+    elevenlabs:
+      api-key: ${ELEVENLABS_API_KEY:}
+      base-url: ${ELEVENLABS_BASE_URL:https://api.elevenlabs.io/v1}
+      model-id: ${ELEVENLABS_MODEL_ID:eleven_flash_v2_5}
+      output-format: ${ELEVENLABS_OUTPUT_FORMAT:mp3_44100_128}
+      default-voice-id: ${ELEVENLABS_VOICE_DEFAULT:}
+      minsu-voice-id: ${ELEVENLABS_VOICE_MINSU:}
+      jiyu-voice-id: ${ELEVENLABS_VOICE_JIYU:}
+      stability: ${ELEVENLABS_STABILITY:0.5}
+      similarity-boost: ${ELEVENLABS_SIMILARITY_BOOST:0.75}
+      style: ${ELEVENLABS_STYLE:0.0}
+      speed: ${ELEVENLABS_SPEED:0.95}
+      timeout-seconds: ${ELEVENLABS_TIMEOUT_SECONDS:8}
