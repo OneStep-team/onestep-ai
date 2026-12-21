@@ -137,9 +137,12 @@ export function useVideoLetterAi() {
       return;
     }
     let recorderStream = stream;
-    if (typeof stream.getAudioTracks === 'function' && typeof MediaStream !== 'undefined') {
+    if (typeof stream.getAudioTracks === 'function') {
       const audioTracks = stream.getAudioTracks();
-      if (audioTracks.length > 0) {
+      if (audioTracks.length === 0) {
+        return;
+      }
+      if (typeof MediaStream !== 'undefined') {
         recorderStream = new MediaStream(audioTracks);
       }
     }
@@ -247,8 +250,13 @@ export function useVideoLetterAi() {
 
     startRecorder(currentAudioStream);
 
-    if (audioStream && typeof AudioContext !== 'undefined') {
+    const hasAudioTrack = Boolean(audioStream)
+      && (typeof audioStream.getAudioTracks !== 'function' || audioStream.getAudioTracks().length > 0);
+    if (hasAudioTrack && typeof AudioContext !== 'undefined') {
       audioContext = new AudioContext();
+      if (audioContext.state === 'suspended' && typeof audioContext.resume === 'function') {
+        await audioContext.resume().catch(() => {});
+      }
       const source = audioContext.createMediaStreamSource(audioStream);
       analyserNode = audioContext.createAnalyser();
       analyserNode.fftSize = 512;
@@ -459,21 +467,14 @@ export function useVideoLetterAi() {
             if (heldMs >= liveCoachingHoldMs && cooledDown) {
               const clip = audioPlayer.findCoachingClip(activeCue);
               if (audioPlayer.hasPlayableTtsSource(clip, fallbackToSpeechSynthesis)) {
-                isLiveCoachingPlaying = true;
-                isNpcSpeaking = true;
                 liveHintsSpokenInTurn++;
                 lastLiveCoachingSpokenMs = nowMs;
                 liveCoachingPendingCue = null;
                 liveCoachingPendingSinceMs = null;
-                const liveAudioSeq = audioPlaySeq + 1;
-                playFeedbackAudioSequence([clip], liveCoachingVolume, { fallbackToSpeechSynthesis })
-                  .catch(() => {})
-                  .finally(() => {
-                    if (mySeq === sessionSeq && audioPlaySeq === liveAudioSeq) {
-                      isLiveCoachingPlaying = false;
-                      isNpcSpeaking = turnBusy;
-                    }
-                  });
+                playFeedbackAudioSequence([clip], liveCoachingVolume, {
+                  fallbackToSpeechSynthesis,
+                  _liveCoaching: true
+                }).catch(() => {});
               }
             }
           }
@@ -572,12 +573,20 @@ export function useVideoLetterAi() {
    */
   async function playFeedbackAudioSequence(clips = [], requestedVolume = 0.5, options = {}) {
     const fallbackToSpeechSynthesis = options.fallbackToSpeechSynthesis !== false;
+    const isLiveCoaching = Boolean(options._liveCoaching);
     const playSeq = sessionSeq;
     const myAudioSeq = ++audioPlaySeq;
+    const shouldPauseRecorder = running && !turnBusy && Boolean(mediaRecorder);
 
     if (running && turnBusy) {
       emitTurnState('FEEDBACK');
     }
+    if (shouldPauseRecorder) {
+      discardActiveRecorder();
+      audioChunks = [];
+    }
+    audioPlayer.stop();
+    isLiveCoachingPlaying = isLiveCoaching;
     isNpcSpeaking = true;
     try {
       await audioPlayer.playSequence(clips, requestedVolume, {
@@ -586,7 +595,12 @@ export function useVideoLetterAi() {
       });
     } finally {
       if (playSeq === sessionSeq && myAudioSeq === audioPlaySeq) {
+        isLiveCoachingPlaying = false;
         isNpcSpeaking = turnBusy;
+        if (running && !turnBusy && !mediaRecorder) {
+          audioChunks = [];
+          startRecorder(currentAudioStream);
+        }
       }
     }
   }
@@ -607,17 +621,8 @@ export function useVideoLetterAi() {
     if (force) {
       audioPlayer.stop();
     }
-    const playSeq = sessionSeq;
-    const mySpeakSeq = audioPlaySeq + 1;
-    isLiveCoachingPlaying = true;
-    try {
-      await playFeedbackAudioSequence([clip], volume, { fallbackToSpeechSynthesis });
-      return true;
-    } finally {
-      if (playSeq === sessionSeq && audioPlaySeq === mySpeakSeq) {
-        isLiveCoachingPlaying = false;
-      }
-    }
+    await playFeedbackAudioSequence([clip], volume, { fallbackToSpeechSynthesis, _liveCoaching: true });
+    return true;
   }
 
   return {

@@ -131,7 +131,8 @@ export function createFeedbackAudioPlayer() {
     requestedVolume = 0.5,
     { fallbackToSpeechSynthesis = true, shouldContinue = () => true } = {}
   ) {
-    const safeVolume = Math.min(0.5, Math.max(0, Number(requestedVolume) || 0.5));
+    const parsedVolume = requestedVolume == null || requestedVolume === '' ? NaN : Number(requestedVolume);
+    const safeVolume = Number.isFinite(parsedVolume) ? Math.min(0.5, Math.max(0, parsedVolume)) : 0.5;
     const list = Array.isArray(clips) ? clips : [clips];
     const mySeq = ++playbackSeq;
     playing = true;

@@ -114,7 +114,7 @@ class TopicRecommendationEngineTest {
         Random skillRng = new Random(123L);
         for (int i = 0; i < 60; i++) {
             TopicRecommendationEngine.GeneratedTopicSeed seed = engine.selectGenerationSeed(
-                    PlaceCode.PLAYGROUND, sampleCandidates(), recentWithSkill, cappedProfile, skillRng
+                    sampleCandidates(), recentWithSkill, cappedProfile, skillRng
             );
             assertThat(seed.targetEmotion()).isNotEqualTo(EmotionType.NEUTRAL);
             assertThat(seed.targetSkill()).isNotEqualTo("기다리기");

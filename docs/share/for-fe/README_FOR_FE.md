@@ -11,7 +11,7 @@
 # 1) FE 레포에 MediaPipe 의존성 설치
 npm install @mediapipe/tasks-vision@^0.10.18
 
-# 2) onestep-ai의 mediapipe-client/src/* 를 FE의 src/ai/로 복사
+# 2) onestep-ai의 최신 mediapipe-client/src/* (6개 JS, feedbackAudioPlayer.js 포함) 를 FE의 src/ai/로 복사
 ```
 
 ---
@@ -22,7 +22,7 @@ npm install @mediapipe/tasks-vision@^0.10.18
 | :--- | :--- | :--- | :--- |
 | **`SCR-SES-001`** | 짧은 대화 (`1~4턴`) | 정답 시 `recommendedTransitionDelayMs` 동안 칭찬 재생 후 `0ms` 전환 / 오답 2차+ 시 `highlightCorrectChoice=true` 강조 / `responseLatencyMs` 전송 | `draft`, `refine`, `next-turn` |
 | **`SCR-SES-002`** | 영상편지 전환 예고 | **아동 수락/거절 전 화면 고정(자동 전환 금지)**. 대기 중 `preloadFaceLandmarker()` 호출 | `prepare`, `coaching-pack` |
-| **`SCR-SES-003`** | 영상편지 (`1~3차`) | 진입 즉시 인사 음성 재생 → `startHandsFreeSession()` 실행 → `onAutoSpeechEnded`로 수치+`audioBlob` 전송 → **1차 답 비노출, 2차·`NO_RESPONSE` 모범 답안 표시** → 3차 `isGuided=true` | `evaluate-audio` (or `evaluate`) |
+| **`SCR-SES-003`** | 영상편지 (`continuous: true`) | 진입 즉시 인사 음성 재생 → `startHandsFreeSession()` 실행(피드백 중에도 카메라 유지) → `onAutoSpeechEnded`로 수치+`audioBlob`+`audioFilename` 전송 → **1차 답 비노출, 2차·`NO_RESPONSE` 모범 답안 표시** → BE 응답 **`finished`**로만 종료 판정 | `evaluate-audio` (or `evaluate`) |
 | **`SCR-GRD-001`** | 보호자 리포트 | `status`: `GENERATING`(로딩) / `DONE`(`summary`·`home_mission`·`detail` 구조화 카드 + SQL 집계 차트) / `FAILED`([다시 생성] 버튼) | `reports/generate` |
 | **`SCR-GRD-004`** | 보호자 주제 등록 | *(선택)* 긴 설명 입력 시 [AI 요약 채우기] → 5개 폼 채움 후 보호자 수정 허용 | `topics/summarize` |
 
@@ -55,6 +55,7 @@ await ai.startHandsFreeSession({
   commLevel: child.commLevel,  // 1 | 2 | 3
   targetEmotion: topic.npcEmotion,
   npcSide: 'LEFT',             // 화면 내 NPC 위치: LEFT | RIGHT | TOP | BOTTOM | CENTER
+  continuous: true,            // 피드백 재생 중에도 카메라·MediaPipe 끊김 없이 유지
   coachingPack,                // GET /api/game/sessions/{sessionId}/coaching-pack (실시간 하단 피드백 음성 재생용)
   liveVoiceCoaching: true,     // 2초 유지 시 Typecast 클립 우선 재생, 없으면 ko-KR speechSynthesis 폴백
   onFrame: (m) => { /* m.detectedEmotion, m.confidence, m.eyeContactRatio, m.exceptionType */ },
@@ -69,9 +70,12 @@ await ai.startHandsFreeSession({
     if (res.showModelAnswer) {
       // 2차 실패 또는 NO_RESPONSE 시: res.modelAnswerExpressionGuide, res.modelAnswerSpeech 노출
     }
+    // attemptNo는 무응답/미인식 포함 전체 순번이므로 finished 플래그로만 종료 판정
+    return { finished: Boolean(res.finished) };
   },
   onNoResponse: (metrics) => { /* exceptionType='NO_RESPONSE' 호출 → 격려 + 모범 답안 표시 */ }
 });
+// 종료/이탈 시 정리: await ai.stopCall();
 // 수동 버튼 병행 필요 시: await ai.submitNow();
 ```
 

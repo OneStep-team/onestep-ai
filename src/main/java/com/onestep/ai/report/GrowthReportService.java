@@ -181,14 +181,21 @@ public class GrowthReportService {
                 .formatted(child, req.childProfile().age(), req.childProfile().commLevel(),
                         placeKo, req.npcName(), emotionKo, topic, emotionKo, targetSkill);
 
-        String strength = m.overallFirstTryAccuracy() >= 66.0
-                ? "%s 아동은 대화 상황을 차분히 살펴보고 스스로 단서를 찾는 힘을 잘 보여 주었습니다. %s".formatted(
-                child,
-                m.videoSucceeded()
-                        ? "이어진 영상편지에서도 목표 표정과 공감 표현을 끝까지 완성해 훌륭한 상호작용 동기를 보였습니다."
-                        : "힌트를 들으며 끝까지 대화를 이어 간 태도가 매우 긍정적입니다.")
-                : "%s 아동은 낯설 수 있는 감정 문제 앞에서도 '잘 모르겠어' 또는 재선택으로 도움을 요청하며 끝까지 참여했습니다."
-                .formatted(child);
+        String strength;
+        if (m.turnSummaries().isEmpty()) {
+            strength = m.videoSucceeded()
+                    ? "%s 아동은 영상편지에서 목표 표정과 공감 표현을 끝까지 완성해 훌륭한 상호작용 동기를 보였습니다.".formatted(child)
+                    : "%s 아동은 오늘 연습에 참여해 친구와 마음을 나누는 경험을 이어 갔습니다.".formatted(child);
+        } else if (m.overallFirstTryAccuracy() >= 66.0) {
+            strength = "%s 아동은 대화 상황을 차분히 살펴보고 스스로 단서를 찾는 힘을 잘 보여 주었습니다. %s".formatted(
+                    child,
+                    m.videoSucceeded()
+                            ? "이어진 영상편지에서도 목표 표정과 공감 표현을 끝까지 완성해 훌륭한 상호작용 동기를 보였습니다."
+                            : "힌트를 들으며 끝까지 대화를 이어 간 태도가 매우 긍정적입니다.");
+        } else {
+            strength = "%s 아동은 낯설 수 있는 감정 문제 앞에서도 '잘 모르겠어' 또는 재선택으로 도움을 요청하며 끝까지 참여했습니다."
+                    .formatted(child);
+        }
 
         String receptive = buildReceptiveParagraph(child, m);
         String expressive = buildExpressiveParagraph(child, m, emotionKo);

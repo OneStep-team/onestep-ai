@@ -116,6 +116,10 @@ public class ReportPromptBuilder {
             trendBlock = "이전 baseline 없음 (초기 회기)";
         }
 
+        String firstTryText = metrics.turnSummaries().isEmpty()
+                ? "미측정"
+                : String.format("%.1f%%", metrics.overallFirstTryAccuracy());
+
         return """
                 [아동 및 회기 기본 정보]
                 - 아동: 별명 '%s', 만 %d세, 의사소통 수준 comm_level=%d, 관심사=%s
@@ -124,7 +128,7 @@ public class ReportPromptBuilder {
                 - 이전 누적 추이: %s
 
                 [1. 짧은 대화 정량·촉구 요약 (수용·사회인지)]
-                - 전체 1차 독립 정답률: %.1f%% | 오답 시도 합계: %d회 | '잘 모르겠어' 횟수: %d회 | 취약 턴: %s | 평균 반응 잠복기: %s
+                - 전체 1차 독립 정답률: %s | 오답 시도 합계: %d회 | '잘 모르겠어' 횟수: %d회 | 취약 턴: %s | 평균 반응 잠복기: %s
                 %s
 
                 [2. 영상편지 정량·비언어·발화 요약 (표현·화용)]
@@ -156,7 +160,7 @@ public class ReportPromptBuilder {
                 req.closingChoice() != null ? req.closingChoice().name() : "미선택",
                 req.isFallback(),
                 trendBlock,
-                metrics.overallFirstTryAccuracy(),
+                firstTryText,
                 metrics.totalWrongCount(),
                 metrics.totalUnknownCount(),
                 metrics.weakTurnRole() != null ? metrics.weakTurnRole().name() : "없음(전반 양호)",

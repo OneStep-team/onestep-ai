@@ -1330,3 +1330,176 @@ test('안경 등 약한 눈썹·눈 신호에서도 동그란 입 놀란 표정(
   });
   assert.equal(normalSpeech.detectedEmotion, 'NEUTRAL');
 });
+
+test('audit 회귀: NPC 재생 중 녹음 제외, volume=0 무음, 인터럽트 시 상태 해제, 비디오 전용 스트림 및 suspended AudioContext resume', async () => {
+  const origPerf = globalThis.performance;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const origAudioContext = globalThis.AudioContext;
+  const origMediaRecorder = globalThis.MediaRecorder;
+  const origMediaStream = globalThis.MediaStream;
+  const origBlob = globalThis.Blob;
+  const origAudio = globalThis.Audio;
+
+  let nextTick = null;
+  let seq = 0;
+  let resumeCalls = 0;
+  let audioCtxCreated = 0;
+  const recorders = [];
+  const audios = [];
+
+  globalThis.performance = { now: () => 100 };
+  globalThis.requestAnimationFrame = (fn) => {
+    nextTick = fn;
+    return ++seq;
+  };
+  globalThis.cancelAnimationFrame = () => {
+    nextTick = null;
+  };
+  globalThis.AudioContext = class {
+    constructor() {
+      audioCtxCreated++;
+      this.state = 'suspended';
+    }
+    async resume() {
+      resumeCalls++;
+      this.state = 'running';
+    }
+    createMediaStreamSource() {
+      return { connect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 8,
+        getFloatTimeDomainData(buf) {
+          buf.fill(0.002);
+        }
+      };
+    }
+    async close() {
+      this.state = 'closed';
+    }
+  };
+  globalThis.MediaStream = class {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+  };
+  globalThis.MediaRecorder = class {
+    constructor() {
+      this.id = recorders.length + 1;
+      this.state = 'inactive';
+      this.mimeType = 'audio/webm';
+      this.ondataavailable = null;
+      this.onstop = null;
+      recorders.push(this);
+    }
+    start() {
+      this.state = 'recording';
+      this.ondataavailable?.({ data: { size: 4, tag: `REC_${this.id}` } });
+    }
+    stop() {
+      this.state = 'inactive';
+      this.onstop?.();
+    }
+  };
+  globalThis.Blob = class {
+    constructor(parts, opts) {
+      this.parts = parts;
+      this.type = opts?.type;
+      this.size = parts.reduce((acc, p) => acc + (p.size || 0), 0);
+    }
+  };
+  globalThis.Audio = class {
+    constructor(src) {
+      this.src = src;
+      this.volume = 1;
+      this.paused = false;
+      this.onended = null;
+      this.onerror = null;
+      audios.push(this);
+    }
+    pause() {
+      this.paused = true;
+    }
+    play() {
+      return Promise.resolve();
+    }
+  };
+
+  try {
+    const ai = useVideoLetterAi();
+    const videoEl = { readyState: 2, currentTime: 0 };
+    const landmarker = {
+      detectForVideo: () => ({ faceLandmarks: [], faceBlendshapes: [] })
+    };
+
+    // 1) 비디오 전용 스트림(getAudioTracks() === [])은 MediaRecorder/AudioContext를 열지 않는다
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: { getAudioTracks: () => [] },
+      landmarker,
+      targetEmotion: 'HAPPY',
+      liveVoiceCoaching: false
+    });
+    assert.equal(audioCtxCreated, 0);
+    assert.equal(recorders.length, 0);
+    await ai.stopCall();
+
+    // 2) suspended AudioContext는 startHandsFreeSession 중 resume() 호출 + 오디오 트랙 스트림 녹음 시작
+    const mixedStream = { getAudioTracks: () => [{ kind: 'audio', id: 'mic' }] };
+    await ai.startHandsFreeSession({
+      videoElement: videoEl,
+      audioStream: mixedStream,
+      landmarker,
+      targetEmotion: 'HAPPY',
+      coachingPack: [
+        { kind: 'LIVE', text: '코칭', audioBase64: 'AAA', mimeType: 'audio/mpeg' },
+        { kind: 'LIVE', text: '재호출', audioBase64: 'CCC', mimeType: 'audio/mpeg' }
+      ],
+      liveVoiceCoaching: false
+    });
+    assert.equal(audioCtxCreated, 1);
+    assert.equal(resumeCalls, 1);
+    assert.equal(recorders.length, 1);
+
+    // 3) volume=0 무음 보장 + 재생 중 녹음기 중단/종료 후 재시작으로 NPC 구간 청크 제외
+    const speakPromise = ai.speakFeedback('코칭', { volume: 0 });
+    await Promise.resolve();
+    assert.equal(audios.length, 1);
+    assert.equal(audios[0].volume, 0);
+    assert.equal(recorders[0].state, 'inactive');
+
+    // 4) 외부 playFeedbackAudioSequence가 실시간 코칭을 인터럽트한 뒤 종료 -> isLiveCoachingPlaying 고착 해제
+    const interruptPromise = ai.playFeedbackAudioSequence(
+      [{ text: '인터럽트', audioBase64: 'BBB', mimeType: 'audio/mpeg' }],
+      0.3
+    );
+    await Promise.resolve();
+    await speakPromise;
+    assert.equal(audios.length, 2);
+    assert.equal(audios[1].volume, 0.3);
+    audios[1].onended();
+    await interruptPromise;
+
+    assert.equal(recorders.length, 2);
+    const payload = await ai.stopCall();
+    assert.deepEqual(payload.audioBlob.parts.map((p) => p.tag), ['REC_2']);
+
+    // 고착 해제되어 force 없이도 speakFeedback이 정상 실행됨
+    const afterPromise = ai.speakFeedback('재호출', { volume: 0.4 });
+    await Promise.resolve();
+    assert.equal(audios.length, 3);
+    audios[2].onended();
+    assert.equal(await afterPromise, true);
+  } finally {
+    globalThis.performance = origPerf;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+    globalThis.AudioContext = origAudioContext;
+    globalThis.MediaRecorder = origMediaRecorder;
+    globalThis.MediaStream = origMediaStream;
+    globalThis.Blob = origBlob;
+    globalThis.Audio = origAudio;
+  }
+});

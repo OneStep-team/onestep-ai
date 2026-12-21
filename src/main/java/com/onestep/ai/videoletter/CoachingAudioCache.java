@@ -54,8 +54,11 @@ public class CoachingAudioCache {
     private final SessionDraftCache sessionDraftCache;
     private final Executor aiAsyncExecutor;
 
+    private record SynthesizedClip(FeedbackAudioClip clip, boolean fallback) {
+    }
+
     // shortcut: MVP 단일 AI 서버(~30 동시 사용자) 기준 인메모리 TTS 캐시. 다중 인스턴스 확장 시 공유 스토리지(S3/Redis) 이관 필요.
-    private final ConcurrentHashMap<String, CompletableFuture<FeedbackAudioClip>> globalInFlightCache =
+    private final ConcurrentHashMap<String, CompletableFuture<SynthesizedClip>> globalInFlightCache =
             new ConcurrentHashMap<>();
     private final Cache<Long, ScenarioAudioBundle> scenarioCache = Caffeine.newBuilder()
             .maximumSize(1000)
@@ -72,10 +75,6 @@ public class CoachingAudioCache {
         this.aiAsyncExecutor = aiAsyncExecutor;
     }
 
-    public FeedbackAudioClip getExpressionCoachingClip(ExpressionCue cue, boolean includeTts) {
-        return getExpressionCoachingClip(cue, includeTts, null);
-    }
-
     public FeedbackAudioClip getExpressionCoachingClip(ExpressionCue cue, boolean includeTts, String npcName) {
         ExpressionCue resolved = cue != null ? cue : ExpressionCue.RAISE_MOUTH_CORNERS;
         return getOrSynthesizeGlobal(
@@ -83,18 +82,10 @@ public class CoachingAudioCache {
         );
     }
 
-    public FeedbackAudioClip getExpressionOkPrefix(boolean includeTts) {
-        return getExpressionOkPrefix(includeTts, null);
-    }
-
     public FeedbackAudioClip getExpressionOkPrefix(boolean includeTts, String npcName) {
         return getOrSynthesizeGlobal(
                 "EXPRESSION_OK_PREFIX", "BRIDGE_EXPRESSION_OK", EXPRESSION_OK_TEXT, includeTts, npcName
         );
-    }
-
-    public FeedbackAudioClip getSpeechOkPrefix(boolean includeTts) {
-        return getSpeechOkPrefix(includeTts, null);
     }
 
     public FeedbackAudioClip getSpeechOkPrefix(boolean includeTts, String npcName) {
@@ -106,10 +97,6 @@ public class CoachingAudioCache {
     /**
      * F1326: 1차 실패(attemptNo=1) 시 모범 답안 원문을 직접 들려주지 않고 다시 시도하도록 돕는 전역 음성 코칭.
      */
-    public FeedbackAudioClip getSpeechRetryNudgeClip(EmotionType emotion, boolean includeTts) {
-        return getSpeechRetryNudgeClip(emotion, includeTts, null);
-    }
-
     public FeedbackAudioClip getSpeechRetryNudgeClip(EmotionType emotion, boolean includeTts, String npcName) {
         EmotionType resolved = emotion != null ? emotion : EmotionType.HAPPY;
         return getOrSynthesizeGlobal(
@@ -156,7 +143,7 @@ public class CoachingAudioCache {
         List<String> keys = new ArrayList<>(8);
         List<String> kinds = new ArrayList<>(8);
         List<String> texts = new ArrayList<>(8);
-        List<CompletableFuture<FeedbackAudioClip>> futures = new ArrayList<>(8);
+        List<CompletableFuture<SynthesizedClip>> futures = new ArrayList<>(8);
         for (ExpressionCue cue : ExpressionCue.values()) {
             if (cue == ExpressionCue.NONE) {
                 continue;
@@ -334,8 +321,11 @@ public class CoachingAudioCache {
             ScenarioAudioBundle scenario,
             boolean includeTts
     ) {
+        if (!includeTts) {
+            return new FeedbackAudioClip("SCENARIO_SPEECH_HINT", scenario.speechHintText(), null, "audio/mpeg");
+        }
         FeedbackAudioClip current = scenario.speechHintClip();
-        if (!includeTts || (current != null && current.audioBase64() != null)) {
+        if (current != null && current.audioBase64() != null) {
             return current;
         }
         FeedbackAudioClip synthesized;
@@ -366,24 +356,28 @@ public class CoachingAudioCache {
         return synthesized;
     }
 
-    public FeedbackAudioClip synthesizeClip(String kind, String text, boolean includeTts) {
-        return synthesizeClip(kind, text, includeTts, null);
-    }
-
-    public FeedbackAudioClip synthesizeClip(String kind, String text, boolean includeTts, String npcName) {
-        return synthesizeClip(kind, text, includeTts, npcName, null);
-    }
-
     public FeedbackAudioClip synthesizeClip(
             String kind, String text, boolean includeTts, String npcName, EmotionType emotion
     ) {
+        return synthesizeClipWithMeta(kind, text, includeTts, npcName, emotion).clip();
+    }
+
+    private SynthesizedClip synthesizeClipWithMeta(
+            String kind, String text, boolean includeTts, String npcName, EmotionType emotion
+    ) {
         if (!includeTts) {
-            return new FeedbackAudioClip(kind, text, null, "audio/mpeg");
+            return new SynthesizedClip(new FeedbackAudioClip(kind, text, null, "audio/mpeg"), false);
         }
-        String base64 = ttsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
+        Optional<TtsClient.TtsAudioResult> result = (ttsClient instanceof TypecastTtsClient typecastClient)
+                ? typecastClient.synthesizeWithMeta(text, npcName, emotion)
+                : ttsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
+                        .map(bytes -> new TtsClient.TtsAudioResult(bytes, false));
+        String base64 = result
+                .map(TtsClient.TtsAudioResult::audio)
                 .map(bytes -> Base64.getEncoder().encodeToString(bytes))
                 .orElse(null);
-        return new FeedbackAudioClip(kind, text, base64, "audio/mpeg");
+        boolean fallback = result.map(TtsClient.TtsAudioResult::fallback).orElse(false);
+        return new SynthesizedClip(new FeedbackAudioClip(kind, text, base64, "audio/mpeg"), fallback);
     }
 
     private String globalCacheKey(String key, String npcName) {
@@ -399,32 +393,25 @@ public class CoachingAudioCache {
     private FeedbackAudioClip getOrSynthesizeGlobal(
             String kind, String rawKey, String text, boolean includeTts, String npcName, EmotionType emotion
     ) {
-        String key = globalCacheKey(rawKey, npcName);
         if (!includeTts) {
-            CompletableFuture<FeedbackAudioClip> existing = globalInFlightCache.get(key);
-            if (existing != null && existing.isDone() && !existing.isCompletedExceptionally()) {
-                FeedbackAudioClip done = existing.join();
-                if (done != null) {
-                    return done;
-                }
-            }
             return new FeedbackAudioClip(kind, text, null, "audio/mpeg");
         }
-        CompletableFuture<FeedbackAudioClip> future = startGlobalSynthesis(kind, key, text, npcName, emotion);
+        String key = globalCacheKey(rawKey, npcName);
+        CompletableFuture<SynthesizedClip> future = startGlobalSynthesis(kind, key, text, npcName, emotion);
         return awaitGlobalSynthesis(key, kind, text, future);
     }
 
-    private CompletableFuture<FeedbackAudioClip> startGlobalSynthesis(
+    private CompletableFuture<SynthesizedClip> startGlobalSynthesis(
             String kind, String cacheKey, String text, String npcName
     ) {
         return startGlobalSynthesis(kind, cacheKey, text, npcName, null);
     }
 
-    private CompletableFuture<FeedbackAudioClip> startGlobalSynthesis(
+    private CompletableFuture<SynthesizedClip> startGlobalSynthesis(
             String kind, String cacheKey, String text, String npcName, EmotionType emotion
     ) {
         return globalInFlightCache.computeIfAbsent(cacheKey, ignored ->
-                CompletableFuture.supplyAsync(() -> synthesizeClip(kind, text, true, npcName, emotion), aiAsyncExecutor)
+                CompletableFuture.supplyAsync(() -> synthesizeClipWithMeta(kind, text, true, npcName, emotion), aiAsyncExecutor)
         );
     }
 
@@ -432,14 +419,14 @@ public class CoachingAudioCache {
             String key,
             String kind,
             String text,
-            CompletableFuture<FeedbackAudioClip> future
+            CompletableFuture<SynthesizedClip> future
     ) {
         try {
-            FeedbackAudioClip clip = future.join();
-            if (clip.audioBase64() == null) {
+            SynthesizedClip result = future.join();
+            if (result.clip().audioBase64() == null || result.fallback()) {
                 globalInFlightCache.remove(key, future);
             }
-            return clip;
+            return result.clip();
         } catch (RuntimeException ex) {
             globalInFlightCache.remove(key, future);
             log.warn("[CoachingAudioCache] 전역 TTS 합성 실패 -> 캐시 해제 및 텍스트 전용 반환 (key={}, reason={})",

@@ -99,9 +99,13 @@ public class ReportMarkdownFormatter {
                 ? "없음"
                 : String.join(" / ", m.actualSpeeches());
 
-        return "- 핵심 수치 요약: 짧은 대화 1차 독립정답률 %.1f%% (%s) | '잘 모르겠어' %d회 | 영상편지 %s (%d회 시도, 눈맞춤 %s, 촉구단계 %s, 아동 발화: \"%s\")"
+        String firstTryText = m.turnSummaries().isEmpty()
+                ? "미측정"
+                : String.format("%.1f%%", m.overallFirstTryAccuracy());
+
+        return "- 핵심 수치 요약: 짧은 대화 1차 독립정답률 %s (%s) | '잘 모르겠어' %d회 | 영상편지 %s (%d회 시도, 눈맞춤 %s, 촉구단계 %s, 아동 발화: \"%s\")"
                 .formatted(
-                        m.overallFirstTryAccuracy(),
+                        firstTryText,
                         turnStats,
                         m.totalUnknownCount(),
                         m.videoSucceeded() ? "성공" : (m.videoLetterPerformed() ? "도움 필요" : "미진행"),

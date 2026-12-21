@@ -5,7 +5,7 @@
 <aside>
 📌
 
-기준: 요구사항 정의서 v0.9 · ERD v7 (v5 + `child_learning_profiles`, v7: `members.role` → `account_type`) · 스키마는 Flyway(`db/migration`)로 관리 · 팀 확인 전 초안. DB 읽기·쓰기(1~13번 전체)는 BE(Spring)가 전담하고, AI 서버(:8081)는 DB에 직접 접근하지 않는 Stateless API로 동작한다. 리포트는 `summary`, `home_mission`, `detail`(JSON)을 저장·조회하고, 차트 수치는 7~9번 테이블 SQL로 집계한다.
+기준: 요구사항 정의서 v0.9 · ERD v7 / Flyway V1~V10 반영 (13테이블, V6에서 `members.account_type` 삭제, V8 `response_latency_ms` 추가, V9 `learning_sessions` 주제 스냅샷 추가, V10 `video_letter_attempts.attempt_no` `INT` 확장) · 팀 확인 전 초안. DB 읽기·쓰기(1~13번 전체)는 BE(Spring)가 전담하고, AI 서버(:8081)는 DB에 직접 접근하지 않는 Stateless API로 동작한다. 리포트는 `summary`, `home_mission`, `detail`(JSON)을 저장·조회하고, 차트 수치는 7~9번 테이블 SQL로 집계한다.
 
 </aside>
 
@@ -40,7 +40,6 @@
 | region_lon | DECIMAL(9,6) | NULL | 날씨 API용 경도 |
 | provider | VARCHAR(20) | NULL | 보류 소셜 로그인 제공자 |
 | provider_id | VARCHAR(100) | NULL | 보류 소셜 계정 고유 ID |
-| account_type | ENUM('GUARDIAN','ADMIN') | NN | 계정 종류. 기본값 GUARDIAN. JWT 권한(Role)과는 다른 값 (V3에서 role에서 이름 변경) |
 | agreed_at | DATETIME | NN | 아동 정보 수집 동의 시각 |
 | created_at | DATETIME | NN |  |
 | updated_at | DATETIME | NN |  |
@@ -113,7 +112,12 @@
 | --- | --- | --- | --- |
 | session_id | BIGINT | PK, AI |  |
 | child_id | BIGINT | FK → child_profiles, NN |  |
-| topic_id | BIGINT | FK → practice_topics, NN |  |
+| place_id | BIGINT | FK → places, NN | V9 추가 |
+| topic_id | BIGINT | FK → practice_topics, NULL | NULL이면 AI가 만든 주제 (V9 변경) |
+| topic_title | VARCHAR(100) | NULL | 시작 처리 중이면 NULL (V9 추가) |
+| topic_situation | TEXT | NULL | V9 추가 |
+| npc_emotion | ENUM('HAPPY','SAD','ANGRY','SURPRISED','NEUTRAL') | NULL | 영상편지 목표 표정 (V9 추가) |
+| target_skill | VARCHAR(100) | NULL | V9 추가 |
 | status | ENUM('CHAT','READY','CALL','DONE') | NN | 대화 중 → 영상편지 준비 → 영상편지 중 → 완료 |
 | closing_choice | ENUM('VIDEO_LETTER','QUIT') | NULL | 4턴 마무리 선택 (F1341) |
 | is_fallback | BOOLEAN | NN | AI 대신 기본 콘텐츠를 썼는지 |
@@ -148,6 +152,7 @@
 | is_correct | BOOLEAN | NULL | 4턴(마무리) 및 '잘 모르겠어'(is_unknown=true)는 NULL |
 | is_unknown | BOOLEAN | NN | '잘 모르겠어'를 골랐는지 |
 | is_blocked | BOOLEAN | NN | 위험 발화로 막혔는지 (F1330) |
+| response_latency_ms | INT | NULL | 답변 반응 시간(ms) (V8 추가) |
 | created_at | DATETIME | NN |  |
 
 ## 9. video_letter_attempts
@@ -158,7 +163,7 @@
 | --- | --- | --- | --- |
 | attempt_id | BIGINT | PK, AI |  |
 | session_id | BIGINT | FK → learning_sessions, NN |  |
-| attempt_no | TINYINT | NN | 1~3 |
+| attempt_no | INT | NN | 세션 안 전체 시도 순번 (무응답·얼굴 미인식 포함, V10 확장) |
 | is_guided | BOOLEAN | NN | 모범 답안을 보고 한 시도인지 |
 | target_emotion | ENUM(5감정) | NN | 목표 표정 |
 | detected_emotion | ENUM(5감정) | NULL | 인식 결과 |
@@ -244,10 +249,11 @@ N:M 관계는 없다. 전부 1:N 또는 1:1이고, 식별 관계는 `child_learn
 | places | practice_topics | 1 : N | 비식별 | 필수 | place_id |
 | places | rag_documents | 1 : 0..N | 비식별 | 선택 | place_id (NULL이면 모든 장소 공통) |
 | child_profiles | learning_sessions | 1 : 0..N | 비식별 | 필수 | child_id |
-| practice_topics | learning_sessions | 1 : 0..N | 비식별 | 필수 | topic_id |
+| places | learning_sessions | 1 : 0..N | 비식별 | 필수 | place_id (V9) |
+| practice_topics | learning_sessions | 1 : 0..N | 비식별 | 선택 | topic_id (NULL이면 AI 생성 주제, V9) |
 | learning_sessions | chat_turns | 1 : 0..4 | 비식별 | 필수 | session_id |
 | chat_turns | chat_answers | 1 : 0..N | 비식별 | 필수 | turn_id |
-| learning_sessions | video_letter_attempts | 1 : 0..3 | 비식별 | 필수 | session_id ([종료]를 고르면 0) |
+| learning_sessions | video_letter_attempts | 1 : 0..N | 비식별 | 필수 | session_id ([종료]를 고르면 0, V10) |
 | learning_sessions | guardian_reports | 1 : 0..1 | 비식별 | 필수 | session_id (UQ) |
 | learning_sessions | guardian_alerts | 1 : 0..N | 비식별 | 필수 | session_id |
 | child_profiles | child_learning_profiles | 1 : 0..1 | **식별** | 필수 | child_id (PK 겸 FK) |

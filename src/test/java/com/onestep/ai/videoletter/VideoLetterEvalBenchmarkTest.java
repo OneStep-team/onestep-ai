@@ -56,10 +56,10 @@ class VideoLetterEvalBenchmarkTest {
         );
 
         UserMessage creativeUsr = System.nanoTime() > 0 ? UserMessage.from(promptBuilder.buildUserPrompt(
-                creativeEmpathyReq, true, ExpressionCue.NONE, creativeEmpathyReq.speechText()
+                creativeEmpathyReq, true, creativeEmpathyReq.speechText()
         )) : null;
         UserMessage offTopicUsr = UserMessage.from(promptBuilder.buildUserPrompt(
-                offTopicReq, true, ExpressionCue.NONE, offTopicReq.speechText()
+                offTopicReq, true, offTopicReq.speechText()
         ));
 
         ChatModel gpt4oMini = OpenAiChatModel.builder()

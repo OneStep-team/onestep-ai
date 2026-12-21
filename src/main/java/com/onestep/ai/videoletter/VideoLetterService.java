@@ -16,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -42,6 +43,9 @@ public class VideoLetterService {
     private static final List<String> NEGATION_OR_REFUSAL_COMPACT = List.of(
             "싫어", "싫다", "별로", "모르겠", "몰라", "안해", "안할", "안돼", "안되",
             "그만할", "재미없", "재밌지않", "기쁘지않", "좋지않"
+    );
+    private static final Set<String> GUIDED_STOP_WORDS = Set.of(
+            "나도", "내가", "정말", "많이", "잠깐", "같이", "오늘", "우리", "진짜", "너무", "아주", "그냥", "여기", "저기"
     );
 
     private final GmsAiProperties properties;
@@ -228,7 +232,7 @@ public class VideoLetterService {
             npcReaction = buildReactionText(expressionOk, false, scenario, cue, revealModelAnswer);
         } else {
             String systemPrompt = promptBuilder.buildSystemPrompt();
-            String userPrompt = promptBuilder.buildUserPrompt(req, expressionOk, cue, speechText);
+            String userPrompt = promptBuilder.buildUserPrompt(req, expressionOk, speechText);
             AiExecutionResult<VideoLetterResponseParser.ParsedEval> execResult = resilientExecutor.execute(
                     () -> callAndParse(systemPrompt, userPrompt),
                     Objects::nonNull,
@@ -440,7 +444,10 @@ public class VideoLetterService {
     private FeedbackAudioClip ensureClipAudio(
             FeedbackAudioClip clip, boolean synthesize, String npcName, EmotionType emotion
     ) {
-        if (!synthesize || clip.audioBase64() != null) {
+        if (!synthesize) {
+            return new FeedbackAudioClip(clip.kind(), clip.text(), null, "audio/mpeg");
+        }
+        if (clip.audioBase64() != null) {
             return clip;
         }
         return coachingAudioCache.synthesizeClip(clip.kind(), clip.text(), true, npcName, emotion);
@@ -570,12 +577,18 @@ public class VideoLetterService {
                     return Optional.of(true);
                 }
             }
-        }
-        if (isGuided && modelSpeech != null && !modelSpeech.isBlank()) {
-            for (String token : modelSpeech.split("\\s+")) {
-                String cleanToken = token.replaceAll("[^\\p{IsHangul}]", "");
-                if (cleanToken.length() >= 2 && compact.contains(cleanToken)) {
-                    return Optional.of(true);
+            if (isGuided && modelSpeech != null && !modelSpeech.isBlank()) {
+                List<String> contentTokens = java.util.Arrays.stream(modelSpeech.split("\\s+"))
+                        .map(token -> token.replaceAll("[^\\p{IsHangul}]", ""))
+                        .filter(token -> token.length() >= 2 && !GUIDED_STOP_WORDS.contains(token))
+                        .distinct()
+                        .toList();
+                if (!contentTokens.isEmpty()) {
+                    long matchedCount = contentTokens.stream().filter(compact::contains).count();
+                    int requiredMatches = contentTokens.size() >= 2 ? 2 : 1;
+                    if (matchedCount >= requiredMatches) {
+                        return Optional.of(true);
+                    }
                 }
             }
         }

@@ -675,4 +675,49 @@ class VideoLetterServiceTest {
             assertThat(clip.audioBase64()).isNull();
         });
     }
+
+    @Test
+    void enforcesGuidedNegationAndStopWordsKeepsHighConfidenceShortUtteranceAndRespectsIncludeTtsFalse() {
+        // isGuided=true라도 부정 표현·단일 불용어는 룰에서 통과시키지 않고 LLM으로 위임
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(
+                EmotionType.SAD, "나도 하기 싫어", "속상했겠다 같이 만들자", true
+        )).isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(
+                EmotionType.SAD, "나도 배고파", "나도 정말 속상했겠다 같이 만들자", true
+        )).isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(
+                EmotionType.SAD, "속상했겠다 같이 만들자", "속상했겠다 같이 만들자", true
+        )).contains(true);
+
+        // Whisper: 단일 프롬프트 단어도 높은 신뢰도면 환각으로 버리지 않고 저신뢰도일 때만 차단
+        JsonMapper mapper = JsonMapper.builder().build();
+        var highConfNode = mapper.readTree("{\"text\":\"생일 축하해!\",\"segments\":[{\"no_speech_prob\":0.05,\"avg_logprob\":-0.2}]}");
+        var lowConfNode = mapper.readTree("{\"text\":\"생일 축하해!\",\"segments\":[{\"no_speech_prob\":0.60,\"avg_logprob\":-0.9}]}");
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("생일 축하해!", "생일 축하해, 감정 공감", highConfNode))
+                .isFalse();
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("생일 축하해!", "생일 축하해, 감정 공감", lowConfNode))
+                .isTrue();
+
+        // includeTts=false 요청 시 전역 캐시가 예열된 상태에서도 audioBase64=null 유지
+        ChatModel evalModel = mock(ChatModel.class);
+        WhisperSttClient sttClient = mock(WhisperSttClient.class);
+        TtsClient ttsClient = mock(TtsClient.class);
+        when(ttsClient.voiceKeyFor(any())).thenReturn("default");
+        when(ttsClient.synthesizeFriendlyFeedback(anyString(), any(), any()))
+                .thenReturn(Optional.of("WARMED_MP3".getBytes(StandardCharsets.UTF_8)));
+
+        TestBundle bundle = createBundle(true, evalModel, sttClient, ttsClient);
+        FeedbackAudioClip warmed = bundle.cache().getExpressionOkPrefix(true, "지유");
+        assertThat(warmed.audioBase64()).isNotBlank();
+        assertThat(bundle.cache().getExpressionOkPrefix(false, "지유").audioBase64()).isNull();
+
+        VideoLetterEvaluateResponse textOnly = bundle.service().evaluate(new VideoLetterEvaluateRequest(
+                96L, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.88, 82.0, true, ExpressionCue.NONE, null,
+                "오늘 급식 반찬 뭐야", null, null, null, false, 0.88, 70.0
+        ), null);
+        assertThat(textOnly.feedbackAudioBase64()).isNull();
+        assertThat(textOnly.feedbackAudios()).allSatisfy(clip -> assertThat(clip.audioBase64()).isNull());
+    }
 }

@@ -38,6 +38,6 @@ ai:
       volume: ${TYPECAST_VOLUME:100}
       audio-pitch: ${TYPECAST_AUDIO_PITCH:0}
       audio-tempo: ${TYPECAST_AUDIO_TEMPO:0.95}
-      timeout-seconds: ${TYPECAST_TIMEOUT_SECONDS:10}
+      timeout-seconds: ${TYPECAST_TIMEOUT_SECONDS:6}
   security:
     internal-api-key: ${AI_INTERNAL_API_KEY:}

@@ -37,6 +37,12 @@ public class AiResilientExecutor {
         this.aiAsyncExecutor = aiAsyncExecutor;
     }
 
+    public static <T> Future<T> submit(Executor executor, Supplier<T> task) {
+        return (executor instanceof ExecutorService es)
+                ? es.submit(task::get)
+                : CompletableFuture.supplyAsync(task, executor);
+    }
+
     public <T> AiExecutionResult<T> execute(
             Supplier<T> aiCall,
             Predicate<T> validator,
@@ -76,9 +82,7 @@ public class AiResilientExecutor {
                 );
             }
 
-            Future<T> future = (aiAsyncExecutor instanceof ExecutorService es)
-                    ? es.submit(aiCall::get)
-                    : CompletableFuture.supplyAsync(aiCall, aiAsyncExecutor);
+            Future<T> future = submit(aiAsyncExecutor, aiCall);
             try {
                 T result = future.get(remainingMs, TimeUnit.MILLISECONDS);
 

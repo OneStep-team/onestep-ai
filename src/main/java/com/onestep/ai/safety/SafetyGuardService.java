@@ -1,14 +1,13 @@
 package com.onestep.ai.safety;
 
+import com.onestep.ai.client.AiResilientExecutor;
 import com.onestep.ai.common.guardrail.ChildSafeJsonOutputGuardrail;
 import com.onestep.ai.common.model.AlertCategory;
 import com.onestep.ai.config.GmsAiProperties;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
@@ -94,9 +93,7 @@ public class SafetyGuardService {
 
                 아동 발화: """ + text;
 
-        Future<String> future = (aiAsyncExecutor instanceof ExecutorService es)
-                ? es.submit(() -> fastRefineModel.chat(prompt))
-                : CompletableFuture.supplyAsync(() -> fastRefineModel.chat(prompt), aiAsyncExecutor);
+        Future<String> future = AiResilientExecutor.submit(aiAsyncExecutor, () -> fastRefineModel.chat(prompt));
         try {
             String raw = future.get(LLM_CLASSIFIER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(raw);
@@ -116,14 +113,23 @@ public class SafetyGuardService {
         } catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
-            log.warn("Soft-cue LLM safety classification interrupted: textLength={}", text.length());
-            return SafetyCheckResult.safe();
+            log.warn("Soft-cue LLM safety classification interrupted -> fail-closed: textLength={}", text.length());
+            return failClosedSoftCueResult();
         } catch (Exception ex) {
             future.cancel(true);
-            log.warn("Soft-cue LLM safety classification skipped/failed: textLength={}, reason={}",
+            log.warn("Soft-cue LLM safety classification failed -> fail-closed: textLength={}, reason={}",
                     text.length(), ex.getClass().getSimpleName());
-            return SafetyCheckResult.safe();
+            return failClosedSoftCueResult();
         }
+    }
+
+    private SafetyCheckResult failClosedSoftCueResult() {
+        return SafetyCheckResult.blocked(
+                AlertCategory.ANXIETY,
+                messageCatalog.get(AlertCategory.ANXIETY),
+                "LLM_FALLBACK",
+                "SOFT_CUE_FAIL_CLOSED"
+        );
     }
 
     private static AlertCategory parseAlertCategoryFailClosed(String raw) {

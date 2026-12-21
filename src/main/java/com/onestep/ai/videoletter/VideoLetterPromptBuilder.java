@@ -33,7 +33,6 @@ public class VideoLetterPromptBuilder {
     public String buildUserPrompt(
             VideoLetterEvaluateRequest req,
             boolean expressionOk,
-            ExpressionCue cue,
             String speechText
     ) {
         String npcName = (req.npcName() == null || req.npcName().isBlank()) ? "민수" : req.npcName().trim();

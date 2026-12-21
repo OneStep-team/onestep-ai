@@ -1,7 +1,7 @@
 # 한걸음(OneStep) AI 파트 개발·의사결정·명세 누적 기록 (`AI_DEV_SPEC_LOG`)
 
 > 최종 업데이트: 2026-12-17  
-> 상태: 0~8단계 전체 완료 + `ponytail-audit` 및 교차검증 보완 4건 완료 ([AI_FUNCTIONAL_SPEC.md](file:///Users/ryuheebaek/projects/oneSetp/docs/ai/AI_FUNCTIONAL_SPEC.md) · [AI_API_SPEC.md](file:///Users/ryuheebaek/projects/oneSetp/docs/share/for-be/AI_API_SPEC.md) 완성, `Java 97/97` & `Node 7/7` PASS — FE·BE 병합 및 현장 웹캠/Network 최종 확인 대기)
+> 상태: 0~8단계 완료 + `ponytail-audit` 3차례·BE/FE 실연동 검수·Typecast/연속 통화/실시간 주제 생성·5감정 보정 완료 ([AI_FUNCTIONAL_SPEC.md](AI_FUNCTIONAL_SPEC.md) · [AI_API_SPEC.md](../share/for-be/AI_API_SPEC.md), `Java 120/120` & `Node 18/18` PASS — 최신 `mediapipe-client` FE 재복사 및 현장 웹캠/Network 최종 확인 대기)
 
 ---
 
@@ -82,8 +82,8 @@ oneSetp/ (AI 레포 루트 — Java 21 · Spring Boot 4.1.3 · Gradle 9.9.4)
 | 4단계 | 4.6.1 | 위험 발화 감지·안정화 응답 (AI 전처리, 테스트 30건 100%) | F1330, NF1306 | **완료** (Tier-1 규칙 + Tier-2 soft-cue LLM + `SafetyInputGuardrail` + `POST /api/ai/safety/check`) | PASS (위험 30/30, 오탐 0/15, 가드레일 2/2, HTTP 2/2) |
 | 5단계 | 4.4.3, 4.4.2, 4.4.7 | 경량 RAG + 짧은 대화 생성 (고정 4턴·의사소통 1~3단계·힌트) | F1310, F1324, NF1304, NF1306 | **완료** (경량 RAG + 3중 스케줄러 + 주제 요약 + 방안 D + `gpt-4.1` 1+3번 최적화 + `ChildLevelTimings` 6.0/4.5/3.5초·60분 TTL 반영) | PASS (단위·HTTP 82/82 포함, 라이브 E2E 3,401ms `fallback=false`) |
 | 6단계 | 4.5.1, 4.5.2, 4.5.4, 4.5.5 | 영상편지 AI (5감정 표정 인식·눈맞춤·STT·공감 발화 판정 및 반응) | F1325~F1328, NF1304, NF1305 | **완료** (`videoletter/*` 15파일 + `mediapipe-client` 8파일 + 핸즈프리 VAD + 피크-윈도우 + `0ms` 음성 캐시 + `gpt-4.1` 확정) | PASS (Java 82/82, Node 6/6, 라이브 `gpt-4.1` 평균 1.74s) |
-| 7단계 | 4.7.1 | AI 성장 리포트 생성 (세션 종료 후 비동기, SQL 집계 + 분석 + 가정 미션) | F1314 | **완료** (`report/*` 11파일 — 한국 아동발달센터 SOAP·촉구·수용/표현 격차 리포트 + `gpt-6-astra` · `60s` 확정) | PASS (Java 86/86, 3종 모델 실서버 비교 완료) |
-| 8단계 | 5.1, 5.2 | AI 통합 테스트·비기능 검증 및 최종 기능명세서 작성 | MVP AI 전체, NF1303~NF1308 | **완료** (`OneStepAiEndToEndIntegrationTest` 전주기 E2E + `mediapipe-client/README.md` + `AI_FUNCTIONAL_SPEC.md` + `ponytail-audit` 보완 12건 반영) | PASS (Java 95/95, Node 7/7, 라이브 5종 사전 PASS) |
+| 7단계 | 4.7.1 | AI 성장 리포트 생성 (세션 종료 후 비동기, SQL 집계 + 분석 + 가정 미션) | F1314 | **완료** (`report/*` 11파일 — 한국 아동발달센터 SOAP·촉구·수용/표현 격차 리포트 + **`gpt-4.1`**(`16cr`, `60s`) 확정) | PASS (실서버 3모델 비교 후 `gpt-4.1` 전환, `detail` JSON 단일화) |
+| 8단계 | 5.1, 5.2 | AI 통합 테스트·비기능 검증 및 최종 기능명세서 작성 | MVP AI 전체, NF1303~NF1308 | **완료** (`OneStepAiEndToEndIntegrationTest` + `mediapipe-client/README.md` + `AI_FUNCTIONAL_SPEC.md` + 3차례 `ponytail-audit` 반영) | PASS (Java 120/120, Node 18/18, 라이브 5종 옵트인) |
 
 ---
 
@@ -590,12 +590,14 @@ CREATE TABLE child_learning_profiles (
 ### 8.2 FE 의존성 (`mediapipe-client/`)
 | 라이브러리 / 패키지 | 버전 | 용도 | 비고 |
 | :--- | :--- | :--- | :--- |
-| `@mediapipe/tasks-vision` | `^0.10.18` (peerDependency) | `FaceLandmarker` 표정 인식(5감정) + 홍채 눈맞춤 + 피크-윈도우 + 핸즈프리 VAD | 브라우저 내 처리(영상 미전송 `NF1305`), Node 22 ESM 단위 테스트(`7/7 PASS`) 검증 완료 |
+| `@mediapipe/tasks-vision` | `^0.10.18` (peerDependency) | `FaceLandmarker` 표정 인식(5감정) + 홍채 눈맞춤 + 피크-윈도우 + 핸즈프리 VAD | 브라우저 내 처리(영상 미전송 `NF1305`), Node 22 ESM 단위 테스트(`18/18 PASS`) 검증 완료 |
 
 ### 8.3 환경변수 목록 (`.env.example` · `application.yml` 일치)
 | 환경변수명 | 사용처 | 필수 여부 | 기본값 | 설명 |
 | :--- | :--- | :--- | :--- | :--- |
 | `AI_SERVER_PORT` | AI 서버 | 선택 | `8081` | 독립 AI 서버 HTTP 포트 |
+| `AI_SERVER_ADDRESS` | AI 서버 | 선택 | `127.0.0.1` | 바인딩 주소 (내부망 컨테이너 접근 시 `0.0.0.0`) |
+| `AI_INTERNAL_API_KEY` | AI 서버 | 선택 | 빈 값(비활성) | 설정 시 `GET /api/ai/health` 제외 `/api/ai/**` `X-AI-INTERNAL-KEY` 헤더 검증 |
 | `GMS_API_KEY` | AI 서버 | 필수(운영) | 빈 값(Mock 대체) | SSAFY GMS API 인증 키 (`.env`에만 저장, Git 미커밋) |
 | `GMS_OPENAI_BASE_URL` | AI 서버 | 선택 | `https://gms.ssafy.io/gmsapi/api.openai.com/v1` | SSAFY GMS OpenAI 프록시 Base URL |
 | `AI_CHAT_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 짧은 대화 4턴 Draft 생성 모델 (`16 Credit`, `jsonMode=true`) |
@@ -603,7 +605,14 @@ CREATE TABLE child_learning_profiles (
 | `AI_EVAL_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 영상편지 공감 발화 Tier-2 판정 모델 (`16 Credit`, `jsonMode=true`, 6단계 실측 평균 `1.74s` 확정) |
 | `AI_REPORT_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 비동기 AI 성장 리포트 모델 (`16 Credit`, `jsonMode=true`, `gpt-6-astra` 대비 6.2배 비용 절감 및 17.6s 응답) |
 | `AI_STT_MODEL` | AI 서버 | 선택 | `whisper-1` | 영상편지 음성 인식(STT) 모델 |
-| `AI_TTS_MODEL` | AI 서버 | 선택 | `gpt-4o-mini-tts` | 영상편지 실패 시 친절한 음성 코칭(TTS) 생성 모델 (`20 Credit`) |
+| `AI_TTS_MODEL` | AI 서버 | 선택 | `gpt-4o-mini-tts` | 영상편지 음성 코칭(TTS) 폴백 모델 (`20 Credit`, Typecast 미설정·실패 시 사용) |
+| `TYPECAST_API_KEY` | AI 서버 | 선택 | 빈 값(OpenAI 폴백) | Typecast TTS 인증 키 (`.env`에만 저장, Git 미커밋) |
+| `TYPECAST_BASE_URL` | AI 서버 | 선택 | `https://api.typecast.ai` | Typecast API Base URL |
+| `TYPECAST_MODEL` | AI 서버 | 선택 | `ssfm-v30` | Typecast TTS 모델 |
+| `TYPECAST_LANGUAGE` | AI 서버 | 선택 | `kor` | Typecast TTS 언어 |
+| `TYPECAST_VOICE_DEFAULT` / `MINSU` / `JIYU` | AI 서버 | 선택 | `.env.example` 기본값 | NPC별 아동 보이스 ID 라우팅 |
+| `TYPECAST_VOLUME` / `AUDIO_PITCH` / `AUDIO_TEMPO` | AI 서버 | 선택 | `100` / `0` / `0.95` | Typecast 출력 음량·피치·속도 |
+| `TYPECAST_TIMEOUT_SECONDS` | AI 서버 | 선택 | `6` | Typecast HTTP 타임아웃(초) |
 | `AI_TIMEOUT_SECONDS` | AI 서버 | 선택 | `10` | 실시간 대화·판정 LLM 호출 타임아웃(`NF1308` 10초 초과 시 Fallback) |
 | `AI_REPORT_TIMEOUT_SECONDS` | AI 서버 | 선택 | `60` | 비동기 AI 성장 리포트 생성 전용 타임아웃(초) |
 | `AI_MOCK_ENABLED` | AI 서버 | 선택 | `false` | `true` 시 실제 API 호출 없이 Mock 응답 반환 (테스트용) |
@@ -647,3 +656,22 @@ CREATE TABLE child_learning_profiles (
   - `mediapipe-client/README.md`: 종료 조건 예시를 `return { finished: Boolean(evalResult.finished) };`로 수정.
 - **`ponytail-audit` 13건 일괄 반영**:
   - 폴백 주제/대사 감정 일치(`DialogueSessionService.resolveFallbackTopic`), Typecast MP3 고정(`audioFormat` 제거) 및 `400`/`422`만 `normal` 재시도, 전역 TTS 실패 `Future` 즉시 제거 및 축하 음성 캐시 조건 완화(`CoachingAudioCache`), 내부 바인딩(`127.0.0.1`)·선택적 `InternalApiKeyFilter`(`X-AI-INTERNAL-KEY`), 보조 LLM `Future.cancel(true)`/인터럽트 복원(`SafetyGuardService`/`DialogueSessionService`), 프롬프트·커스텀 40% 공식 중복 통합, 미사용 함수 삭제(`WhisperSttClient.transcribe`, `eyeContactTracker.markSpeechDetected`), `mediapipe-client` NPC 발화 중 프레임 배제·세션 세대 번호 경합 차단·`NO_RESPONSE` `exceptionType` 보장·`resumeListening` 통합.
+
+---
+
+## 11. 추가 고도화 기록 (2026-12-20 ~ 2026-12-21)
+
+- **`686a97c` — STT/TTS 하드닝 · 실시간 음성 코칭 · 5감정 보정**:
+  - `mediapipe-client/src/feedbackAudioPlayer.js` 추가 및 `useVideoLetterAi.js` `liveVoiceCoaching` 연동(표정/얼굴 이탈 2초 유지 시 `coachingPack` Typecast 클립 우선 재생, 미보유 시 `ko-KR speechSynthesis` 폴백).
+  - `emotionClassifier.js`: 5감정 게인 보정(`HAPPY` 편중 완화, `SAD`/`ANGRY`/`SURPRISED` 보정), `isRestingNeutralFrame`(평상시 중립 오프셋 오염 방지), `computeCalibratedConfidence`(1·2위 마진 기반 신뢰도 캘리브레이션).
+  - `eyeContactTracker.js`: 피크-윈도우 기준 완화(`350ms` / `25%` / `peak >= 0.50`) 및 발화 종료 후 침묵 꼬리 제외(`lastSpeechMs`), `useVideoLetterAi.js` audio-only `MediaStream` 분리 및 녹음 확장자 매칭.
+- **`b389b87` — `ponytail-audit` 11건 일괄 수정**:
+  - 감사 지적사항 11건(예외·정합성·중복 제거 등) 일괄 수정 반영.
+- **`6bebf6b` — 완료 화면 중복 제거 · Whisper 환각 필터 · 안경 `SURPRISED` 보정 · 대화 다양성 개선**:
+  - `VideoLetterService`: 성공 시 `npcReaction`을 `buildImmediateSuccessReaction(emotion)`으로 분리(`prepare.successText`와 중복 제거), `EMPATHY_KEYWORDS` 오탐 단어 제거 + 부정/거절 가드 추가(Tier-2 `gpt-4.1` 위임).
+  - `WhisperSttClient`: `temperature=0`, `response_format=verbose_json` 적용 및 무음 세그먼트(`no_speech_prob`·`avg_logprob`)·유튜브/자막 환각·부분 프롬프트 에코 필터 추가(`NO_RESPONSE` 처리).
+  - `VideoLetterPromptBuilder`: `isSpeechOk` 오답·무관 발화 기준 강화 및 `npcReaction` 30자 이내 즉각 응답 지시.
+  - `emotionClassifier.js`: 안경 착용 등 눈·눈썹 신호가 약한 환경에서 `SURPRISED` 인식을 보완하는 `oMouthBonus`(`jawOpen >= 0.30 && mouthFunnel >= 0.22`) 추가.
+  - `TopicRecommendationEngine`: `lastEmotion` 가중치 `0.0` 제외 및 `lastSkill` 연속 중복 제외(풀 > 1), `pickWeightedIndex` 0 가중치 스킵 보강. `DialoguePromptBuilder`: `turns[0]`에 감정 단어 직접 노출 없는 짧은 상황·장소 단서 1개 포함 지시.
+  - **최신 검증 결과 (2026-12-21)**: Java **120/120 PASS** (29 스위트, 총 125건 중 라이브 5 skipped), Node **18/18 PASS**. 라이브 확인: `dialogue/sessions/draft` 2연속 `isFallback=false`(감정·제목·기술 모두 상이), `coaching-pack` 8종 MP3, `prepare`/`evaluate` 성공·실패 분기, `reports/generate` `gpt-4.1` `DONE`(`7.9s`).
+  - **FE/BE 후속 전달 필요**: ① `onestep-web/src/mediapipe/client/` 복사본이 `af6c000`에 머물러 있어 최신 `mediapipe-client/src/*` 재복사 및 `getCoachingPack`/`liveVoiceCoaching` 연동 필요, ② BE `ReportRequestFactory`에서 실패 리포트 재생성 대비 DB `video_letter_attempts` 전달 보강 권장.

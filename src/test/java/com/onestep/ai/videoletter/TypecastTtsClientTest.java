@@ -46,7 +46,7 @@ class TypecastTtsClientTest {
                 250,   // -> 200 클램핑
                 -20,   // -> -12 클램핑
                 0.3,   // -> 0.5 클램핑
-                0      // -> 10 기본값
+                0      // -> 6 기본값
         );
 
         assertThat(props.isConfigured()).isTrue();
@@ -59,7 +59,7 @@ class TypecastTtsClientTest {
         assertThat(props.volume()).isEqualTo(200);
         assertThat(props.audioPitch()).isEqualTo(-12);
         assertThat(props.audioTempo()).isEqualTo(0.5);
-        assertThat(props.timeoutSeconds()).isEqualTo(10);
+        assertThat(props.timeoutSeconds()).isEqualTo(6);
         assertThat(props.toString())
                 .contains("apiKeyConfigured=true")
                 .doesNotContain("tc-secret-123");
@@ -286,5 +286,101 @@ class TypecastTtsClientTest {
 
         FeedbackAudioClip second = cache.getExpressionOkPrefix(true, "지유");
         assertThat(second.audioBase64()).isNotBlank();
+    }
+
+    @Test
+    void capsTypecastConcurrencyAtTwoAndEvictsOpenAiFallbackFromGlobalCache() throws Exception {
+        OpenAiTtsClient openAiFallback = mock(OpenAiTtsClient.class);
+        when(openAiFallback.synthesizeFriendlyFeedback(anyString(), any(), any()))
+                .thenReturn(Optional.of("OPENAI_FALLBACK".getBytes(StandardCharsets.UTF_8)));
+
+        TypecastProperties configuredProps = new TypecastProperties(
+                "tc-key", null, "ssfm-v30", "kor", "tc_default", "tc_minsu", "tc_jiyu", 100, 0, 0.95, 6
+        );
+        GmsAiProperties liveGms = new GmsAiProperties(
+                "gms-key", null, null, null, null, null, null, null, 5, 60, false, false
+        );
+
+        AtomicInteger inFlight = new AtomicInteger(0);
+        AtomicInteger maxInFlight = new AtomicInteger(0);
+        RestClient slowClient = RestClient.builder()
+                .baseUrl("https://api.typecast.ai")
+                .requestFactory((uri, method) -> new MockClientHttpRequest(method, uri) {
+                    @Override
+                    protected ClientHttpResponse executeInternal() {
+                        int cur = inFlight.incrementAndGet();
+                        maxInFlight.accumulateAndGet(cur, Math::max);
+                        try {
+                            Thread.sleep(60);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            inFlight.decrementAndGet();
+                        }
+                        var resp = new MockClientHttpResponse(
+                                "TYPECAST_OK".getBytes(StandardCharsets.UTF_8),
+                                HttpStatus.OK
+                        );
+                        resp.getHeaders().setContentType(MediaType.valueOf("audio/mp3"));
+                        return resp;
+                    }
+                })
+                .build();
+        TypecastTtsClient limitedClient = new TypecastTtsClient(
+                slowClient, configuredProps, liveGms, openAiFallback, executor
+        );
+        List<java.util.concurrent.CompletableFuture<Optional<byte[]>>> tasks = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            int idx = i;
+            tasks.add(java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> limitedClient.synthesizeFriendlyFeedback("안녕 " + idx, "지유", EmotionType.HAPPY),
+                    executor
+            ));
+        }
+        for (var task : tasks) {
+            assertThat(task.join()).contains("TYPECAST_OK".getBytes(StandardCharsets.UTF_8));
+        }
+        assertThat(maxInFlight.get()).isBetween(1, 2);
+
+        // Typecast 500 -> OpenAI 폴백 응답은 캐시에서 축출되어 복구 후 Typecast 음성이 캐시됨
+        AtomicInteger calls = new AtomicInteger(0);
+        RestClient flakyTypecastRest = RestClient.builder()
+                .baseUrl("https://api.typecast.ai")
+                .requestFactory((uri, method) -> new MockClientHttpRequest(method, uri) {
+                    @Override
+                    protected ClientHttpResponse executeInternal() {
+                        if (calls.incrementAndGet() == 1) {
+                            var resp = new MockClientHttpResponse(
+                                    "{\"error\":\"upstream\"}".getBytes(StandardCharsets.UTF_8),
+                                    HttpStatus.INTERNAL_SERVER_ERROR
+                            );
+                            resp.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+                            return resp;
+                        }
+                        var resp = new MockClientHttpResponse(
+                                "TYPECAST_RECOVERED".getBytes(StandardCharsets.UTF_8),
+                                HttpStatus.OK
+                        );
+                        resp.getHeaders().setContentType(MediaType.valueOf("audio/mp3"));
+                        return resp;
+                    }
+                })
+                .build();
+        TypecastTtsClient flakyTypecastClient = new TypecastTtsClient(
+                flakyTypecastRest, configuredProps, liveGms, openAiFallback, executor
+        );
+        CoachingAudioCache cache = new CoachingAudioCache(flakyTypecastClient, new SessionDraftCache(), executor);
+
+        String fallbackB64 = java.util.Base64.getEncoder().encodeToString("OPENAI_FALLBACK".getBytes(StandardCharsets.UTF_8));
+        String recoveredB64 = java.util.Base64.getEncoder().encodeToString("TYPECAST_RECOVERED".getBytes(StandardCharsets.UTF_8));
+
+        FeedbackAudioClip first = cache.getExpressionOkPrefix(true, "지유");
+        FeedbackAudioClip second = cache.getExpressionOkPrefix(true, "지유");
+        FeedbackAudioClip third = cache.getExpressionOkPrefix(true, "지유");
+
+        assertThat(first.audioBase64()).isEqualTo(fallbackB64);
+        assertThat(second.audioBase64()).isEqualTo(recoveredB64);
+        assertThat(third.audioBase64()).isEqualTo(recoveredB64);
+        assertThat(calls.get()).isEqualTo(2);
     }
 }

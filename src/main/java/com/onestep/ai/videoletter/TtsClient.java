@@ -9,6 +9,9 @@ import java.util.Optional;
  */
 public interface TtsClient {
 
+    record TtsAudioResult(byte[] audio, boolean fallback) {
+    }
+
     Optional<byte[]> synthesizeFriendlyFeedback(String text);
 
     default Optional<byte[]> synthesizeFriendlyFeedback(String text, String npcName) {

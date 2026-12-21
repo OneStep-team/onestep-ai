@@ -104,7 +104,7 @@ public class TopicRecommendationEngine {
             return new TopicSelectionResult(false, pickedCustom, null);
         }
 
-        GeneratedTopicSeed seed = selectGenerationSeed(resolvedPlace, placePool, safeRecentTopics, profile, rng);
+        GeneratedTopicSeed seed = selectGenerationSeed(placePool, safeRecentTopics, profile, rng);
         return new TopicSelectionResult(true, null, seed);
     }
 
@@ -147,7 +147,6 @@ public class TopicRecommendationEngine {
     }
 
     public GeneratedTopicSeed selectGenerationSeed(
-            PlaceCode placeCode,
             List<TopicCandidate> candidates,
             List<CreateDraftRequest.RecentTopicSummary> recentTopics,
             ChildProfileContext profile,

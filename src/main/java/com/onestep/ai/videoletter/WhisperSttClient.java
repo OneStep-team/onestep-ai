@@ -1,16 +1,17 @@
 package com.onestep.ai.videoletter;
 
+import com.onestep.ai.client.AiResilientExecutor;
 import com.onestep.ai.config.GmsAiProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
@@ -90,24 +91,13 @@ public class WhisperSttClient {
         );
         MediaType multipartType = MediaType.parseMediaType("multipart/form-data; boundary=" + boundary);
 
-        Future<String> future = (aiAsyncExecutor instanceof ExecutorService es)
-                ? es.submit(() -> gmsRestClient.post()
-                        .uri("/audio/transcriptions")
-                        .contentType(multipartType)
-                        .contentLength(payload.length)
-                        .body(payload)
-                        .retrieve()
-                        .body(String.class))
-                : CompletableFuture.supplyAsync(() ->
-                        gmsRestClient.post()
-                                .uri("/audio/transcriptions")
-                                .contentType(multipartType)
-                                .contentLength(payload.length)
-                                .body(payload)
-                                .retrieve()
-                                .body(String.class),
-                        aiAsyncExecutor
-                );
+        Future<String> future = AiResilientExecutor.submit(aiAsyncExecutor, () -> gmsRestClient.post()
+                .uri("/audio/transcriptions")
+                .contentType(multipartType)
+                .contentLength(payload.length)
+                .body(payload)
+                .retrieve()
+                .body(String.class));
         try {
             String rawResponse = future.get(properties.timeoutSeconds(), TimeUnit.SECONDS);
 
@@ -124,7 +114,7 @@ public class WhisperSttClient {
             if (text.isEmpty()) {
                 return SttResult.empty();
             }
-            if (isLikelyWhisperHallucination(text, promptHint)) {
+            if (isLikelyWhisperHallucination(text, promptHint, node)) {
                 log.info("[WhisperStt] Whisper 무음 환각 필터링 -> 빈 발화 처리: text={}", text);
                 return SttResult.empty();
             }
@@ -352,6 +342,10 @@ public class WhisperSttClient {
     }
 
     static boolean isLikelyWhisperHallucination(String text, String promptHint) {
+        return isLikelyWhisperHallucination(text, promptHint, null);
+    }
+
+    static boolean isLikelyWhisperHallucination(String text, String promptHint, JsonNode verboseNode) {
         if (text == null || text.isBlank()) {
             return false;
         }
@@ -370,18 +364,64 @@ public class WhisperSttClient {
                 return true;
             }
             // 무음 구간에서 Whisper가 prompt의 일부(topicTitle 또는 targetSkill)만 반복 출력하는 부분 에코 환각 차단
+            List<String> parts = java.util.Arrays.stream(promptHint.split(","))
+                    .map(WhisperSttClient::compactForHallucinationCheck)
+                    .filter(p -> p.length() >= 2)
+                    .distinct()
+                    .sorted(Comparator.comparingInt(String::length).reversed())
+                    .toList();
             String remaining = compactText;
-            for (String part : promptHint.split(",")) {
-                String compactPart = compactForHallucinationCheck(part);
-                if (compactPart.length() >= 2) {
+            int totalMatches = 0;
+            int distinctMatched = 0;
+            for (String compactPart : parts) {
+                int occurrences = countOccurrences(remaining, compactPart);
+                if (occurrences > 0) {
+                    distinctMatched++;
+                    totalMatches += occurrences;
                     remaining = remaining.replace(compactPart, "");
                 }
             }
-            if (remaining.isEmpty()) {
-                return true;
+            if (remaining.isEmpty() && totalMatches > 0) {
+                if (totalMatches >= 2 || distinctMatched >= 2) {
+                    return true;
+                }
+                return hasLowSpeechConfidence(verboseNode);
             }
         }
         return false;
+    }
+
+    private static int countOccurrences(String text, String target) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(target, idx)) >= 0) {
+            count++;
+            idx += target.length();
+        }
+        return count;
+    }
+
+    private static boolean hasLowSpeechConfidence(JsonNode node) {
+        if (node == null) {
+            return false;
+        }
+        JsonNode segments = node.path("segments");
+        if (!segments.isArray() || segments.isEmpty()) {
+            return false;
+        }
+        double noSpeechSum = 0.0;
+        double logProbSum = 0.0;
+        int logProbCount = 0;
+        for (JsonNode seg : segments) {
+            noSpeechSum += seg.path("no_speech_prob").asDouble(0.0);
+            if (seg.has("avg_logprob")) {
+                logProbSum += seg.path("avg_logprob").asDouble(0.0);
+                logProbCount++;
+            }
+        }
+        double avgNoSpeech = noSpeechSum / segments.size();
+        double avgLogProb = logProbCount > 0 ? (logProbSum / logProbCount) : 0.0;
+        return avgNoSpeech >= 0.50 || (logProbCount > 0 && avgLogProb < -0.70);
     }
 
     private static String compactForHallucinationCheck(String s) {

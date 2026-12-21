@@ -52,7 +52,7 @@ public class ClinicalMetricsAnalyzer {
         List<TurnAnalysis> turnAnalyses = analyzeChatTurns(req.chatTurns());
 
         double overallFirstTryAccuracy = turnAnalyses.isEmpty()
-                ? 100.0
+                ? 0.0
                 : round1((turnAnalyses.stream().filter(TurnAnalysis::firstTryCorrect).count() * 100.0) / turnAnalyses.size());
         int totalWrongCount = turnAnalyses.stream().mapToInt(TurnAnalysis::wrongAttempts).sum();
         int totalUnknownCount = turnAnalyses.stream().mapToInt(TurnAnalysis::unknownCount).sum();
@@ -186,7 +186,8 @@ public class ClinicalMetricsAnalyzer {
         );
 
         UpdatedLearningProfile profileSnapshot = buildUpdatedProfile(
-                req, weakTurnRole, newConfusedPairs, videoPerformed, videoSucceeded, overallFirstTryAccuracy
+                req, weakTurnRole, newConfusedPairs, videoPerformed, videoSucceeded,
+                !turnAnalyses.isEmpty(), overallFirstTryAccuracy
         );
 
         return new AnalysisBundle(summary, profileSnapshot, videoAttempts);
@@ -306,17 +307,27 @@ public class ClinicalMetricsAnalyzer {
                     ? VideoPromptLevel.SKIPPED_QUIT
                     : VideoPromptLevel.NOT_COMPLETED;
         }
-        VideoLetterAttemptMetric successAttempt = attempts.stream()
-                .filter(VideoLetterAttemptMetric::isSuccess)
-                .findFirst()
-                .orElse(null);
+        VideoLetterAttemptMetric successAttempt = null;
+        int validAttemptOrder = 0;
+        for (VideoLetterAttemptMetric attempt : attempts) {
+            if (attempt.exceptionType() == null) {
+                validAttemptOrder++;
+            }
+            if (attempt.isSuccess()) {
+                successAttempt = attempt;
+                break;
+            }
+        }
         if (successAttempt == null) {
             return VideoPromptLevel.NOT_COMPLETED;
         }
-        if (successAttempt.attemptNo() == 1 && !successAttempt.isGuided()) {
+        if (successAttempt.isGuided()) {
+            return VideoPromptLevel.GUIDED_MODELING_3RD;
+        }
+        if (validAttemptOrder <= 1) {
             return VideoPromptLevel.INDEPENDENT_1ST;
         }
-        if (successAttempt.isGuided() || successAttempt.attemptNo() >= 3) {
+        if (validAttemptOrder >= 3) {
             return VideoPromptLevel.GUIDED_MODELING_3RD;
         }
         return VideoPromptLevel.VOICE_COACHED_2ND;
@@ -382,6 +393,7 @@ public class ClinicalMetricsAnalyzer {
             Map<EmotionType, EmotionType> newConfusedPairs,
             boolean videoPerformed,
             boolean videoSucceeded,
+            boolean hasChatTurns,
             double overallFirstTryAccuracy
     ) {
         PreviousBaselineMetric prev = req.previousBaseline();
@@ -425,7 +437,9 @@ public class ClinicalMetricsAnalyzer {
                 req.targetEmotion(), new UpdatedLearningProfile.EmotionStat(0, 0, 0.0)
         );
         int newAttempts = curStat.attempts() + 1;
-        boolean sessionSuccess = videoPerformed ? videoSucceeded : overallFirstTryAccuracy >= 66.0;
+        boolean sessionSuccess = videoPerformed
+                ? videoSucceeded
+                : (hasChatTurns && overallFirstTryAccuracy >= 66.0);
         int newSuccesses = curStat.successes() + (sessionSuccess ? 1 : 0);
         emotionStats.put(req.targetEmotion(), new UpdatedLearningProfile.EmotionStat(
                 newAttempts,

@@ -1,13 +1,12 @@
 package com.onestep.ai.videoletter;
 
+import com.onestep.ai.client.AiResilientExecutor;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.config.GmsAiProperties;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
@@ -25,7 +24,7 @@ import org.springframework.web.client.RestClient;
 public class OpenAiTtsClient implements TtsClient {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiTtsClient.class);
-    private static final int TTS_TIMEOUT_SECONDS = 8;
+    private static final int TTS_TIMEOUT_SECONDS = 5;
 
     private final RestClient gmsRestClient;
     private final GmsAiProperties properties;
@@ -63,22 +62,12 @@ public class OpenAiTtsClient implements TtsClient {
                 "response_format", "mp3"
         );
 
-        Future<byte[]> future = (aiAsyncExecutor instanceof ExecutorService es)
-                ? es.submit(() -> gmsRestClient.post()
-                        .uri("/audio/speech")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(payload)
-                        .retrieve()
-                        .body(byte[].class))
-                : CompletableFuture.supplyAsync(() ->
-                        gmsRestClient.post()
-                                .uri("/audio/speech")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .body(payload)
-                                .retrieve()
-                                .body(byte[].class),
-                        aiAsyncExecutor
-                );
+        Future<byte[]> future = AiResilientExecutor.submit(aiAsyncExecutor, () -> gmsRestClient.post()
+                .uri("/audio/speech")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(payload)
+                .retrieve()
+                .body(byte[].class));
         try {
             byte[] audio = future.get(TTS_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 

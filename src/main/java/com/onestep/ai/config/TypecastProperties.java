@@ -21,13 +21,13 @@ public record TypecastProperties(
         int timeoutSeconds
 ) {
     public TypecastProperties {
-        apiKey = stripQuotes(apiKey);
-        baseUrl = stripQuotes(baseUrl);
-        model = stripQuotes(model);
-        language = stripQuotes(language);
-        defaultVoiceId = stripQuotes(defaultVoiceId);
-        minsuVoiceId = stripQuotes(minsuVoiceId);
-        jiyuVoiceId = stripQuotes(jiyuVoiceId);
+        apiKey = GmsAiProperties.stripQuotes(apiKey);
+        baseUrl = GmsAiProperties.stripQuotes(baseUrl);
+        model = GmsAiProperties.stripQuotes(model);
+        language = GmsAiProperties.stripQuotes(language);
+        defaultVoiceId = GmsAiProperties.stripQuotes(defaultVoiceId);
+        minsuVoiceId = GmsAiProperties.stripQuotes(minsuVoiceId);
+        jiyuVoiceId = GmsAiProperties.stripQuotes(jiyuVoiceId);
 
         if (baseUrl == null || baseUrl.isBlank()) {
             baseUrl = "https://api.typecast.ai";
@@ -42,7 +42,7 @@ public record TypecastProperties(
         audioPitch = clampIntOrDefault(audioPitch, -12, 12, 0);
         audioTempo = clampDoubleOrDefault(audioTempo, 0.5, 2.0, 0.95);
         if (timeoutSeconds <= 0) {
-            timeoutSeconds = 10;
+            timeoutSeconds = 6;
         }
     }
 
@@ -106,19 +106,5 @@ public record TypecastProperties(
             return fallback;
         }
         return Math.max(min, Math.min(max, value));
-    }
-
-    private static String stripQuotes(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        if (trimmed.length() >= 2) {
-            if ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
-                    || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-                return trimmed.substring(1, trimmed.length() - 1).trim();
-            }
-        }
-        return trimmed;
     }
 }

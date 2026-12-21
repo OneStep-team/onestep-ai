@@ -71,8 +71,11 @@ class SafetyGuardServiceTest {
         assertThat(safeSoftCue.blocked()).isFalse();
         verify(llm).chat(anyString());
 
-        // LLM 예외 시 중단 없이 safe() 처리
+        // LLM 예외 시 Fail-Closed로 안전 차단
         SafetyCheckResult exceptionFallback = service.checkText("너무 괴로워");
-        assertThat(exceptionFallback.blocked()).isFalse();
+        assertThat(exceptionFallback.blocked()).isTrue();
+        assertThat(exceptionFallback.category()).isEqualTo(AlertCategory.ANXIETY);
+        assertThat(exceptionFallback.detectionTier()).isEqualTo("LLM_FALLBACK");
+        assertThat(exceptionFallback.shouldCreateAlert()).isTrue();
     }
 }

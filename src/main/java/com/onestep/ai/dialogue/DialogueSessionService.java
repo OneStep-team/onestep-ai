@@ -30,7 +30,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -183,7 +182,9 @@ public class DialogueSessionService {
                 AiExecutionResult<DialogueDraftValidator.GeneratedDraftPayload> execResult = resilientExecutor.execute(
                         () -> callAndValidateTopicAndDraft(systemPrompt, userPrompt, placeCode, seed, profile.commLevel()),
                         Objects::nonNull,
-                        () -> buildGeneratedFallbackPayload(placeCode, req.dbDefaultContentJson(), profile.commLevel())
+                        () -> buildGeneratedFallbackPayload(
+                                placeCode, req.candidateTopics(), req.dbDefaultContentJson(), profile.commLevel()
+                        )
                 );
                 selectedTopic = execResult.data().generatedTopic();
                 draft = execResult.data().draft();
@@ -347,12 +348,31 @@ public class DialogueSessionService {
             }
         }
         TopicCandidate builtin = TopicRecommendationEngine.builtinDefault(placeCode);
+        if (builtin.npcEmotion() == fallbackEmotion) {
+            return new TopicCandidate(
+                    builtin.topicId(),
+                    placeCode,
+                    builtin.title(),
+                    fallbackEmotion,
+                    builtin.situation(),
+                    builtin.targetSkill(),
+                    Math.clamp(commLevel, 1, 3),
+                    true
+            );
+        }
+        String placeLabel = placeCode == PlaceCode.BAKERY ? "빵집" : "놀이터";
+        String alignedTitle = placeLabel + "에서 " + fallbackEmotion.koreanAdjective() + " 순간";
+        String firstLine = (fallbackDraft.turns() != null && !fallbackDraft.turns().isEmpty()
+                && fallbackDraft.turns().get(0).npcLine() != null
+                && !fallbackDraft.turns().get(0).npcLine().isBlank())
+                ? fallbackDraft.turns().get(0).npcLine().trim()
+                : alignedTitle;
         return new TopicCandidate(
-                builtin.topicId(),
+                null,
                 placeCode,
-                builtin.title(),
+                alignedTitle,
                 fallbackEmotion,
-                builtin.situation(),
+                firstLine,
                 builtin.targetSkill(),
                 Math.clamp(commLevel, 1, 3),
                 true
@@ -378,18 +398,19 @@ public class DialogueSessionService {
 
     private DialogueDraftValidator.GeneratedDraftPayload buildGeneratedFallbackPayload(
             PlaceCode placeCode,
+            List<TopicCandidate> candidateTopics,
             String dbDefaultContentJson,
             int commLevel
     ) {
         SessionDialogueDraft fallbackDraft = fallbackContentLoader.load(placeCode, dbDefaultContentJson, commLevel);
-        TopicCandidate base = TopicRecommendationEngine.builtinDefault(placeCode);
+        TopicCandidate matched = resolveFallbackTopic(placeCode, null, candidateTopics, fallbackDraft, commLevel);
         TopicCandidate topicWithoutId = new TopicCandidate(
                 null,
                 placeCode,
-                base.title(),
+                matched.title(),
                 fallbackDraft.topicEmotion(),
-                base.situation(),
-                base.targetSkill(),
+                matched.situation(),
+                matched.targetSkill(),
                 Math.clamp(commLevel, 1, 3),
                 true
         );
@@ -533,9 +554,9 @@ public class DialogueSessionService {
                             req.selectedChoiceText() != null ? req.selectedChoiceText() : "",
                             req.isUnknown()
                     );
-                    Future<String> future = (aiAsyncExecutor instanceof ExecutorService es)
-                            ? es.submit(() -> fastRefineModel.chat(refinePrompt))
-                            : CompletableFuture.supplyAsync(() -> fastRefineModel.chat(refinePrompt), aiAsyncExecutor);
+                    Future<String> future = AiResilientExecutor.submit(
+                            aiAsyncExecutor, () -> fastRefineModel.chat(refinePrompt)
+                    );
                     String raw;
                     try {
                         raw = future.get(REFINE_TIMEOUT_SECONDS, TimeUnit.SECONDS);

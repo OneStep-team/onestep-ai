@@ -17,7 +17,9 @@
 
 ## 2. 영상편지 (`SCR-SES-002` · `SCR-SES-003`) 전달 · 수신 계약
 
-### FE → BE 전송 (`onAutoSpeechEnded` 결과 → `/evaluate-audio` `metadata` + `audio`)
+### FE → BE 전송 (`onAutoSpeechEnded` 결과 → `/evaluate-audio` `metadata` + `audio`, `audioFilename` 포함)
+- `attemptNo`는 **무응답·얼굴 미인식을 포함한 전체 순번(`INT`, 3 초과 가능)**이며, 통화 종료 여부는 반드시 BE 응답의 **`finished` 플래그**로만 판정한다.
+- 연속 영상통화(`continuous: true`) 기본 동작: 평가/피드백 재생 중에도 카메라와 MediaPipe를 유지하고, `coachingPack`으로 실시간 하단 음성 코칭을 제공한다.
 ```json
 {
   "sessionId": 101,

@@ -185,4 +185,65 @@ class ClinicalMetricsAnalyzerTest {
         assertThat(profile.emotionStats().get(EmotionType.HAPPY).successRate()).isEqualTo(66.7);
         assertThat(profile.emotionStats().get(EmotionType.SAD).attempts()).isEqualTo(1);
     }
+
+    @Test
+    void countsOnlyValidAttemptsForVideoPromptLevelAndDoesNotDefaultEmptyChatTurnsTo100() {
+        ClinicalMetricsAnalyzer analyzer = new ClinicalMetricsAnalyzer(new VideoLetterSessionTracker());
+
+        ReportGenerateRequest req = new ReportGenerateRequest(
+                903L,
+                SessionStatus.DONE,
+                PlaceCode.PLAYGROUND,
+                "민수",
+                2L,
+                "무너진 모래성",
+                "슬픈 상황",
+                EmotionType.SAD,
+                "위로하기",
+                ClosingChoice.QUIT,
+                false,
+                60,
+                new ChildProfileContext(1L, "하늘", 7, 2, "모래", EmotionType.SAD, "위로하기",
+                        List.of(), List.of(), "SUNNY", 20.0),
+                List.of(),
+                List.of(
+                        new VideoLetterAttemptMetric(
+                                1, false, EmotionType.SAD, null,
+                                0.0, 0.0, 0.0, 0,
+                                0.0, 0.0, 3000,
+                                null, null, null, false,
+                                VideoLetterFailureReason.NO_FACE, ExceptionType.NO_FACE, false, null,
+                                ExpressionCue.FACE_NOT_VISIBLE, null, null, false, 0, Map.of()
+                        ),
+                        new VideoLetterAttemptMetric(
+                                2, false, EmotionType.SAD, EmotionType.SAD,
+                                0.85, 0.85, 75.0, 900,
+                                78.0, 100.0, 0,
+                                "속상했겠다 같이 만들자", true, true, true,
+                                VideoLetterFailureReason.NONE, null, false, null,
+                                ExpressionCue.NONE, 1800, 2900, false, 3, Map.of()
+                        )
+                ),
+                List.of(),
+                null,
+                List.of()
+        );
+
+        ClinicalMetricsAnalyzer.AnalysisBundle bundle = analyzer.analyze(req);
+        assertThat(bundle.metrics().overallFirstTryAccuracy()).isEqualTo(0.0);
+        assertThat(bundle.metrics().videoPromptLevel()).isEqualTo(VideoPromptLevel.INDEPENDENT_1ST);
+
+        // 빈 대화 턴 + 영상편지 미실시 시 세션 성공으로 집계하지 않는다
+        ReportGenerateRequest emptyChatOnly = new ReportGenerateRequest(
+                904L, SessionStatus.DONE, PlaceCode.PLAYGROUND, "민수", 2L,
+                "무너진 모래성", "슬픈 상황", EmotionType.SAD, "위로하기",
+                ClosingChoice.QUIT, false, 30,
+                new ChildProfileContext(1L, "하늘", 7, 2, "모래", EmotionType.SAD, "위로하기",
+                        List.of(), List.of(), "SUNNY", 20.0),
+                List.of(), List.of(), List.of(), null, List.of()
+        );
+        ClinicalMetricsAnalyzer.AnalysisBundle emptyBundle = analyzer.analyze(emptyChatOnly);
+        assertThat(emptyBundle.metrics().overallFirstTryAccuracy()).isEqualTo(0.0);
+        assertThat(emptyBundle.initialProfileSnapshot().emotionStats().get(EmotionType.SAD).successes()).isZero();
+    }
 }

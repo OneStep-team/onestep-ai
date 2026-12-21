@@ -1,5 +1,6 @@
 package com.onestep.ai.common.web;
 
+import com.onestep.ai.config.GmsAiProperties;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,7 +27,7 @@ public class InternalApiKeyFilter extends OncePerRequestFilter {
     private final byte[] expectedKeyBytes;
 
     public InternalApiKeyFilter(@Value("${ai.security.internal-api-key:}") String internalApiKey) {
-        String normalized = stripQuotes(internalApiKey);
+        String normalized = GmsAiProperties.stripQuotes(internalApiKey);
         this.expectedKeyBytes = (normalized == null || normalized.isBlank())
                 ? null
                 : normalized.getBytes(StandardCharsets.UTF_8);
@@ -65,18 +66,5 @@ public class InternalApiKeyFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
-    }
-
-    private static String stripQuotes(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        if (trimmed.length() >= 2
-                && ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
-                || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
-            return trimmed.substring(1, trimmed.length() - 1).trim();
-        }
-        return trimmed;
     }
 }

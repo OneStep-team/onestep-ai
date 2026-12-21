@@ -1,12 +1,13 @@
 # 한걸음 (OneStep) AI 서버 REST API 명세서 (`AI_API_SPEC`)
 
-> Base URL: `http://localhost:8081/api/ai` · 패키지: `com.onestep.ai` · 기준: 요구사항 v0.8 · ERD v5 (기존 12테이블 무변경)
+> Base URL: `http://localhost:8081/api/ai` · 패키지: `com.onestep.ai` · 기준: 요구사항 v0.9 · ERD v7 / Flyway V10 (13테이블)
 
 ---
 
 ## 1. 공통 규약 · 타임아웃 · 에러 · Enum
 
 - **Content-Type**: `application/json` *(단, `12번 /video-letter/evaluate-audio`만 `multipart/form-data`, 파일 `10MB` / 요청 `12MB` 제한)*
+- **네트워크 바인딩 · 인증**: 기본 `AI_SERVER_ADDRESS=127.0.0.1` 바인딩. `AI_INTERNAL_API_KEY` 설정 시 `GET /api/ai/health`를 제외한 모든 `/api/ai/**` 요청에 `X-AI-INTERNAL-KEY` 헤더 검증(상수 시간 비교)
 - **권장 BE 타임아웃**: `1~14번` **12~15초** (AI 내부 10초 제한) / `15번 /reports/generate` **70초** (`@Async`, AI 내부 60초 제한)
 - **에러 응답 (`GlobalApiExceptionHandler`)**: `400 BAD_REQUEST` · `413 PAYLOAD_TOO_LARGE` · `500 INTERNAL_SERVER_ERROR`
   ```json
@@ -36,12 +37,12 @@
 | **2** | `POST /api/ai/health/prompt-test` | `200` | 연동 초기 점검 | `placeCode`만 전달(Fallback 경로 테스트) | GMS 실제 호출·10s·Fallback 정상 여부 확인 |
 | **3** | `POST /api/ai/safety/check` | `200` | 자유 발화·STT AI 처리 직전 | 발화 원문(`text`)과 출처(`source`) 검사 요청 | `blocked=true` 시 본 처리 중단, `guardian_alerts` 저장, 안정화 문구 노출 |
 | **4** | `POST /api/ai/topics/summarize` | `200` | 보호자 커스텀 주제 등록 폼 | 보호자 긴 설명·장소·선호 감정을 5필드로 정리 | `practice_topics` 폼 자동 채움 및 저장 |
-| **5** | `POST /api/ai/dialogue/sessions/draft` | `200` | 짧은 대화 시작 (`CHAT` 진입) | 아동 나이/수준/관심사·날씨·주제·RAG·`default_content` 전달해 맞춤 4턴 생성 | 1턴 대사/선택지 `chat_turns` 저장 & FE 렌더 + `recommendedTimings` 전달 |
+| **5** | `POST /api/ai/dialogue/sessions/draft` | `200` | 짧은 대화 시작 (`CHAT` 진입) | 아동 나이/수준/관심사(`emotionStats` 포함)·날씨·`generateTopic`·`recentTopics`·RAG·`default_content` 전달해 맞춤 주제+4턴 생성 | 1턴 대사/선택지 `chat_turns` 저장 & `topicSituation`·`recommendedTimings` 반환 |
 | **6** | `POST /api/ai/dialogue/sessions/{sessionId}/refine` | `200` | 1~3턴 오답 or `'잘 모르겠어'` | 틀린 보기/시도횟수(`attemptNo`)/잠복기 전달해 맞춤 반응 요청 및 다음 턴 리파인 트리거 | `0ms`로 `npcReaction`·`highlightCorrectChoice` FE 표시 + `chat_answers` 저장 |
 | **7** | `POST /api/ai/dialogue/sessions/{sessionId}/next-turn` | `200` | 1~3턴 정답 선택 시 | 정답 선택지·잠복기 전달해 칭찬 및 다음 턴 요청 | 칭찬 후 `nextTurn`을 `chat_turns` 저장 & FE 전환(`recommendedTransitionDelayMs`) |
 | **8** | `DELETE /api/ai/dialogue/sessions/{sessionId}/draft` | `204` | 4턴 `QUIT` 즉시 또는 영상편지 `DONE` 후 | `sessionId`로 AI 서버 `SessionDraftCache` 메모리 해제 | 반환 본문 없음(메모리 정리 완료) |
 | **9** | `POST /api/ai/video-letter/sessions/{sessionId}/prepare` | `200` | `SCR-SES-002` 전환 예고 진입 시 | 닉네임·주제·감정 전달해 인사/힌트/축하 TTS 사전 합성 | `greetingAudioBase64` 즉시 받아 `SCR-SES-003` 진입 시 `0ms` 재생 + `timings` 전달 |
-| **10** | `GET /api/ai/video-letter/coaching-pack` | `200` | 앱/세션 시작 시 1회 선로딩 | 없음 (전역 고정 음성 팩 요청) | 표정 코칭 6종+칭찬 2종 MP3 캐싱해 FE 오답 시 `0ms` 재생 |
+| **10** | `GET /api/ai/video-letter/coaching-pack` | `200` | 앱/세션 시작 시 1회 선로딩 | 선택 `?npcName=` (NPC별 Typecast 보이스 라우팅, 생략 시 기본 보이스) | 표정 코칭 6종+칭찬 2종 MP3 캐싱해 FE 오답/실시간 코칭 시 `0ms` 재생 |
 | **11** | `POST /api/ai/video-letter/evaluate` | `200` | 영상편지 판정(텍스트·Base64 / 예외 발생) | MediaPipe 표정/눈맞춤 수치·예외(`NO_FACE`/`NO_RESPONSE`)·발화/오디오 전달 | 판정·`feedbackAudios[]`·모범 답안 FE 반영 + `video_letter_attempts` 저장 |
 | **12** | `POST /api/ai/video-letter/evaluate-audio` | `200` | 영상편지 핸즈프리 발화 종료 시 | `metadata`(수치 JSON) + `audio`(WebM 파일) 전달해 `whisper-1` STT + 통합 판정 | STT 텍스트·판정·`feedbackAudios[]`·누적 오답 받아 `video_letter_attempts` 저장 |
 | **13** | `GET /api/ai/video-letter/sessions/{sessionId}/summary` | `200` | 영상편지 종료 직후 / 리포트 전 | `sessionId`로 누적 오답·시도 로그 조회 | 총 오답 횟수·시도 이력 확인 및 `15번 /reports/generate` 연계 |
@@ -62,7 +63,7 @@
 {
   "status": "UP",
   "baseUrl": "https://gms.ssafy.io/gmsapi/api.openai.com/v1",
-  "models": { "chat": "gpt-4.1", "fast": "gpt-6-luna", "eval": "gpt-4.1", "report": "gpt-4.1", "stt": "whisper-1", "tts": "gpt-4o-mini-tts" },
+  "models": { "chat": "gpt-4.1", "fast": "gpt-6-luna", "eval": "gpt-4.1", "report": "gpt-4.1", "stt": "whisper-1", "tts": "typecast:ssfm-v30" },
   "timeoutSeconds": 10,
   "reportTimeoutSeconds": 60,
   "mockEnabled": false,
@@ -127,8 +128,8 @@
 - **언제 호출**: 아동이 마을 NPC를 눌러 짧은 대화를 시작(`learning_sessions` `CHAT` 생성)할 때 (`F1310`·`F1324`)
 - **왜 던지나 (Request 목적)**: 아동 수준(`commLevel`)·관심사·날씨·선정 주제(또는 후보 목록)·`rag_documents` 2~3건·`places.default_content`를 한 번에 넘겨 맞춤 4턴 초안과 장애 시 Fallback 소스 확보
 - **받아서 어디에 쓰나 (Response 활용)**: AI가 4턴을 캐싱해 두고 내려주는 **`firstTurn`(1턴)**만 `chat_turns`에 저장 후 FE 표시(단 `isCorrect` 제거), `recommendedTimings`로 FE 전환 대기시간 설정
-- **Request**: `sessionId`(`Long`, 선택·미전달 시 자동채번), `placeCode`(`PlaceCode`, 기본 `PLAYGROUND`), `npcName`(`String`), `npcPersonality`(`String`), `topic`(`TopicCandidate|null`), `candidateTopics`(`List<TopicCandidate>`), `childProfile`(`ChildProfileContext`), `ragDocuments`(`List<RagDocumentInput>`, 생략 시 내장 12건), `dbDefaultContentJson`(`String|null`)
-- **Response (`200`)**: `sessionId`(`Long`), `selectedTopicId`(`Long|null`), `topicTitle`(`String`), `topicEmotion`(`EmotionType`), `targetSkill`(`String`), `firstTurn`(`DialogueTurn`), `isFallback`(`boolean`), `elapsedMs`(`long`), `ragDocsUsed`(`int`), `recommendedTimings`(`ChildLevelTimings`), `episodeSummary`(`String`)
+- **Request**: `sessionId`(`Long`, 선택·미전달 시 자동채번), `placeCode`(`PlaceCode`, 기본 `PLAYGROUND`), `npcName`(`String`), `npcPersonality`(`String`), `generateTopic`(`boolean`, `true` 시 1회 LLM 호출로 주제 `selectedTopicId=null`+4턴 동시 생성 및 직전 감정·목표기술 연속 제외), `recentTopics`(`List<RecentTopicSummary>`, 최대 10건), `topic`(`TopicCandidate|null`), `candidateTopics`(`List<TopicCandidate>`), `childProfile`(`ChildProfileContext`, `emotionStats` 포함), `ragDocuments`(`List<RagDocumentInput>`, 생략 시 내장 12건), `dbDefaultContentJson`(`String|null`)
+- **Response (`200`)**: `sessionId`(`Long`), `selectedTopicId`(`Long|null`), `topicTitle`(`String`), `topicSituation`(`String`), `topicEmotion`(`EmotionType`), `targetSkill`(`String`), `firstTurn`(`DialogueTurn`), `isFallback`(`boolean`), `elapsedMs`(`long`), `ragDocsUsed`(`int`), `recommendedTimings`(`ChildLevelTimings`), `episodeSummary`(`String`)
 ```json
 {
   "sessionId": 101,
@@ -209,8 +210,8 @@
 
 ### 10. `GET /api/ai/video-letter/coaching-pack`
 - **언제 호출**: FE 앱 초기 로딩 또는 `SCR-SES-002` 전환 예고 화면 진입 시 1회
-- **왜 던지나 (Request 목적)**: 모든 세션에서 공통으로 쓰는 표정 보정·칭찬 브릿지 음성을 미리 받기 위해 파라미터 없이 요청
-- **받아서 어디에 쓰나 (Response 활용)**: 8개 Base64 MP3를 FE/BE에 보관해 두거나 사전 캐싱 상태 확인(`evaluate` 응답의 `feedbackAudios[]` `0ms` 재생과 연계)
+- **왜 던지나 (Request 목적)**: 모든 세션에서 공통으로 쓰는 표정 보정·칭찬 브릿지 음성을 미리 받기 위해 요청 (선택 쿼리 `?npcName=`으로 NPC별 Typecast 보이스 라우팅, 미전달 시 기본 보이스)
+- **받아서 어디에 쓰나 (Response 활용)**: 8개 Base64 MP3를 FE/BE에 보관해 두거나 사전 캐싱 상태 확인(`evaluate` 응답의 `feedbackAudios[]` `0ms` 재생 및 실시간 음성 코칭과 연계)
 - **Response (`200`)**: `List<FeedbackAudioClip>` (`8개`: 표정 보정 6종 + 칭찬 브릿지 2종)
 
 ### 11. `POST /api/ai/video-letter/evaluate` (`application/json`) · 12. `POST /api/ai/video-letter/evaluate-audio` (`multipart/form-data`)
@@ -224,7 +225,8 @@
   - 음성: `speechText`(`String|null`), `audioBase64`(`String|null`), `audioFilename`(`String`), `audioMimeType`(`String`), `includeTtsAudio`(`Boolean`, 기본 `true`)
   - 임상(선택): `speechStartLatencyMs`(`Integer`), `speechDurationMs`(`Integer`), `targetMatchedDurationMs`(`Integer`), `facePresenceRatio`(`Double` 0~100), `lowVolumeDetected`(`Boolean`), `emotionScores`(`Map<EmotionType,Double>`)
 - **Response (`200`)**: `attemptNo`, `isGuided`, `targetEmotion`, `detectedEmotion`, `confidence`, `peakConfidence`, `targetMatchRatio`, `eyeContactRatio`, `speechText`, `isExpressionOk`(`Boolean|null`), `isSpeechOk`(`Boolean|null`), `isSuccess`(`boolean`), `failureReason`(`VideoLetterFailureReason`), `exceptionType`, `isBlocked`, `alertCategory`, `stabilizingMessage`, `npcReaction`, `expressionCoachingText`, `feedbackAudioBase64`, `feedbackAudioMimeType`, `feedbackAudios`(`List<FeedbackAudioClip>`), `playEndingAnimation`, `showModelAnswer`, `modelAnswerExpressionGuide`, `modelAnswerSpeech`, `evalTier`(`"RULE"|"LLM"|"FALLBACK"|"EXCEPTION"|"SAFETY"`), `totalWrongCount`, `expressionWrongCount`, `speechWrongCount`, `attemptLogs`(`List<VideoLetterAttemptRecord>`), `isFallback`, `elapsedMs`
-  - **시도별 응답 규칙**: `attemptNo=1` 실패 시 `feedbackAudios`에 `SPEECH_RETRY_NUDGE` 사용(`showModelAnswer=false`), `attemptNo=2` 실패 또는 `NO_RESPONSE` 시 `showModelAnswer=true` + 모범 표정·발화 반환 (`2차` 음성은 `SCENARIO_SPEECH_HINT`).
+  - **시도별 응답 규칙**: `attemptNo=1` 실패 시 `feedbackAudios`에 `SPEECH_RETRY_NUDGE` 사용(`showModelAnswer=false`), `attemptNo=2` 실패 또는 `NO_RESPONSE` 시 `showModelAnswer=true` + 모범 표정·발화 반환 (`2차` 음성은 `SCENARIO_SPEECH_HINT`). `NO_FACE`/`NO_RESPONSE` 예외 시에도 `npcReaction`과 일치하는 안내 음성이 `feedbackAudios`에 포함되며, 성공 시 `npcReaction`은 `prepare.successText`와 중복되지 않는 즉각 반응 문구로 반환됨.
+  - **STT 하드닝 (`12번`)**: `whisper-1`에 `temperature=0` + `response_format=verbose_json` 적용, 무음 세그먼트·유튜브/자막 환각·부분 프롬프트 에코를 빈 결과(`NO_RESPONSE`)로 필터링. STT 외부 API 오류는 `503`(`WhisperSttException`)으로 실제 무응답과 구분.
 ```json
 {
   "sessionId": 101,
@@ -358,7 +360,7 @@
 | `DialogueChoice` | `index`(`int`), `text`(`String`), `emoji`(`String`), `isCorrect`(`Boolean|null`), `isUnknown`(`boolean`), `choiceType`(`ChoiceType`), `closingChoice`(`ClosingChoice|null`), `npcReaction`(`String`) |
 | `ChildLevelTimings` | `commLevel`(`1..3`), `dialogueTransitionDelayMs`(`6000/4500/3500`), `vadSilenceEndMs`(`4500/3500/3000`), `noResponseThresholdMs`(`15000/12000/10000`), `preSpeechBufferMs`(`2000`), `minSpeechMs`(`200`) |
 | `TopicCandidate` | `topicId`, `placeCode`, `title`, `npcEmotion`, `situation`, `targetSkill`, `difficulty`(`1..3`), `isDefault` |
-| `ChildProfileContext` | `childId`, `nickname`, `age`, `commLevel`, `interests`, `weakestEmotion`, `weakestTargetSkill`, `recentTopicIds`, `recentSituations`, `weatherType`, `temperature`, `completedSessionCount`, `confusedEmotionPairs`, `weakTurnRole`, `recentClosingChoices`, `lastHomeMission` |
+| `ChildProfileContext` | `childId`, `nickname`, `age`, `commLevel`, `interests`, `weakestEmotion`, `weakestTargetSkill`, `recentTopicIds`, `recentSituations`, `weatherType`, `temperature`, `completedSessionCount`, `emotionStats`, `confusedEmotionPairs`, `weakTurnRole`, `recentClosingChoices`, `lastHomeMission` |
 | `RagDocumentInput` | `docId`, `placeCode`(`null`=공통), `targetSkill`, `title`, `content`, `source` |
 | `FeedbackAudioClip` | `kind`(`String`), `text`(`String`), `audioBase64`(`String|null`), `mimeType`(`"audio/mpeg"`) |
 | `VideoLetterAttemptRecord` | `attemptNo`, `isGuided`, `topicTitle`, `targetEmotion`, `detectedEmotion`, `peakConfidence`, `targetMatchRatio`, `eyeContactRatio`, `speechText`, `isExpressionOk`, `isSpeechOk`, `isSuccess`, `failureReason`, `exceptionType`, `isBlocked`, `dominantExpressionCue`, `speechStartLatencyMs`, `speechDurationMs`, `targetMatchedDurationMs`, `facePresenceRatio`, `lowVolumeDetected`, `speechWordCount` |

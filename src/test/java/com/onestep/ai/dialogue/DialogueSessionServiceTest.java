@@ -272,5 +272,44 @@ class DialogueSessionServiceTest {
         assertThat(fb.selectedTopicId()).isNull();
         assertThat(fb.topicTitle()).isNotBlank();
         assertThat(fb.topicSituation()).isNotBlank();
+
+        // generateTopic=true + SAD DB 기본 콘텐츠 + LLM 실패 -> topicEmotion=SAD, HAPPY 기본 제목 미혼입
+        String sadDefaultJson = """
+                {
+                  "topicEmotion": "SAD",
+                  "turns": [
+                    {"turnNo":1,"turnRole":"EMOTION","npcLine":"오늘 빵이 떨어져서 슬퍼","hint":"눈썹을 봐","choices":[
+                      {"index":1,"text":"슬퍼 보여","emoji":"😢","isCorrect":true,"isUnknown":false,"choiceType":"COOPERATIVE","npcReaction":"맞아"},
+                      {"index":2,"text":"기뻐 보여","emoji":"😄","isCorrect":false,"isUnknown":false,"choiceType":"DISTRACTOR","npcReaction":"아니야"},
+                      {"index":3,"text":"잘 모르겠어","emoji":"🤔","isCorrect":false,"isUnknown":true,"choiceType":"HELP_REQUEST","npcReaction":"다시 봐"}
+                    ]},
+                    {"turnNo":2,"turnRole":"SITUATION","npcLine":"왜 슬플까?","hint":"빵을 봐","choices":[
+                      {"index":1,"text":"빵이 없어서","emoji":"🥐","isCorrect":true,"isUnknown":false,"choiceType":"COOPERATIVE","npcReaction":"맞아"},
+                      {"index":2,"text":"비가 와서","emoji":"🌧️","isCorrect":false,"isUnknown":false,"choiceType":"DISTRACTOR","npcReaction":"아니야"},
+                      {"index":3,"text":"잘 모르겠어","emoji":"🤔","isCorrect":false,"isUnknown":true,"choiceType":"HELP_REQUEST","npcReaction":"다시 봐"}
+                    ]},
+                    {"turnNo":3,"turnRole":"REACTION","npcLine":"뭐라고 말해 줄까?","hint":"위로하자","choices":[
+                      {"index":1,"text":"괜찮아 힘내","emoji":"💛","isCorrect":true,"isUnknown":false,"choiceType":"COOPERATIVE","npcReaction":"고마워"},
+                      {"index":2,"text":"몰라 갈래","emoji":"🏠","isCorrect":false,"isUnknown":false,"choiceType":"DISTRACTOR","npcReaction":"같이 있자"},
+                      {"index":3,"text":"잘 모르겠어","emoji":"🤔","isCorrect":false,"isUnknown":true,"choiceType":"HELP_REQUEST","npcReaction":"다시 봐"}
+                    ]},
+                    {"turnNo":4,"turnRole":"CLOSING","npcLine":"영상편지 해볼까?","hint":null,"choices":[
+                      {"index":1,"text":"영상편지 할래","emoji":"📹","isCorrect":null,"isUnknown":false,"choiceType":"COOPERATIVE","closingChoice":"VIDEO_LETTER","npcReaction":"좋아"},
+                      {"index":2,"text":"그만할래","emoji":"👋","isCorrect":null,"isUnknown":false,"choiceType":"POLITE_REFUSAL","closingChoice":"QUIT","npcReaction":"또 만나"}
+                    ]}
+                  ]
+                }
+                """;
+        CreateDraftResponse sadFb = fallbackService.createDraft(new CreateDraftRequest(
+                407L, PlaceCode.BAKERY, "지유", null, null, List.of(),
+                new ChildProfileContext(1L, "하늘", 8, 2, "케이크", null, null, List.of(), List.of(), "SUNNY", 20.0),
+                List.of(), sadDefaultJson, true, List.of()
+        ));
+        assertThat(sadFb.isFallback()).isTrue();
+        assertThat(sadFb.selectedTopicId()).isNull();
+        assertThat(sadFb.topicEmotion()).isEqualTo(EmotionType.SAD);
+        assertThat(sadFb.topicTitle())
+                .isNotEqualTo(TopicRecommendationEngine.builtinDefault(PlaceCode.BAKERY).title())
+                .contains("빵집");
     }
 }

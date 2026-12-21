@@ -82,7 +82,7 @@ public record GmsAiProperties(
                 + "]";
     }
 
-    private static String stripQuotes(String value) {
+    public static String stripQuotes(String value) {
         if (value == null) {
             return null;
         }

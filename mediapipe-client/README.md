@@ -8,7 +8,8 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
 - **아동 조작 최소화 핸즈프리 VAD + 피크-윈도우 판정**:
   - 아동이 매번 말하기 버튼을 누르지 않아도 발화 시작과 침묵 종료를 자동 감지합니다.
   - NPC 인사/피드백 음성이 재생되는 동안(`isNpcSpeaking=true`) VAD와 무응답 타이머를 자동 일시정지해 에코 오인을 차단합니다.
-  - 말하면서 입이 움직여도 발화 직전 `2.0초` 버퍼와 발화 구간 내 피크(`peakConfidence >= 0.55` 및 `>= 30%` 또는 `>= 400ms`)가 잡히면 목표 표정으로 인정합니다.
+  - 말하면서 입이 움직여도 발화 직전 `2.0초` 버퍼와 발화 구간 내 피크(발화 종료 후 침묵 꼬리 제외, `peakConfidence >= 0.50` 및 `>= 25%` 또는 `>= 350ms`)가 잡히면 목표 표정으로 인정합니다.
+  - 5감정 게인 보정·`isRestingNeutralFrame`·안경 친화 `SURPRISED` 보정(`oMouthBonus`), `feedbackAudioPlayer.js` 실시간 음성 코칭, audio-only `MediaStream` 분리를 지원합니다.
 - **초당 10회 이상 측정 (`NF1304`)**: `SCR-SES-002` 전환 예고 카드에서 `preloadFaceLandmarker()`로 모델을 미리 불러와 영상편지 진입 지연을 제거합니다.
 
 ## `comm_level` 1~3 차등 타이밍 (Java `ChildLevelTimings`와 1:1 동일)
@@ -69,7 +70,7 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
    await ai.stopCall();
    ```
 
-## 단위 테스트 실행 (Node 22)
+## 단위 테스트 실행 (Node 22, 18/18 PASS)
 ```bash
 node --test tests/videoLetterAi.test.js
 ```

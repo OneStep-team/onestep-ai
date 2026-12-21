@@ -1,5 +1,6 @@
 package com.onestep.ai.videoletter;
 
+import com.onestep.ai.client.AiResilientExecutor;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.config.TypecastProperties;
@@ -8,10 +9,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,12 +32,14 @@ import org.springframework.web.client.RestClient;
 public class TypecastTtsClient implements TtsClient {
 
     private static final Logger log = LoggerFactory.getLogger(TypecastTtsClient.class);
+    private static final int MAX_CONCURRENT_REQUESTS = 2;
 
     private final RestClient typecastRestClient;
     private final TypecastProperties typecastProperties;
     private final GmsAiProperties gmsProperties;
     private final OpenAiTtsClient openAiTtsClient;
     private final Executor aiAsyncExecutor;
+    private final Semaphore concurrencyLimiter = new Semaphore(MAX_CONCURRENT_REQUESTS);
 
     public TypecastTtsClient(
             @Qualifier("typecastRestClient") RestClient typecastRestClient,
@@ -73,35 +75,41 @@ public class TypecastTtsClient implements TtsClient {
 
     @Override
     public Optional<byte[]> synthesizeFriendlyFeedback(String text, String npcName, EmotionType emotion) {
+        return synthesizeWithMeta(text, npcName, emotion).map(TtsAudioResult::audio);
+    }
+
+    public Optional<TtsAudioResult> synthesizeWithMeta(String text, String npcName, EmotionType emotion) {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
         if (gmsProperties.mockEnabled()) {
-            return Optional.of("MOCK_MP3_FEEDBACK".getBytes(StandardCharsets.UTF_8));
+            return Optional.of(new TtsAudioResult("MOCK_MP3_FEEDBACK".getBytes(StandardCharsets.UTF_8), false));
         }
         if (!typecastProperties.isConfigured()) {
-            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion);
+            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
+                    .map(bytes -> new TtsAudioResult(bytes, false));
         }
 
         String voiceId = typecastProperties.resolveVoiceId(npcName);
         if (voiceId == null) {
-            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion);
+            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
+                    .map(bytes -> new TtsAudioResult(bytes, false));
         }
 
-        Future<byte[]> future = (aiAsyncExecutor instanceof ExecutorService es)
-                ? es.submit(() -> requestAudioWithPresetFallback(voiceId, text, emotion))
-                : CompletableFuture.supplyAsync(
-                        () -> requestAudioWithPresetFallback(voiceId, text, emotion),
-                        aiAsyncExecutor
-                );
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(typecastProperties.timeoutSeconds());
+        Future<byte[]> future = AiResilientExecutor.submit(
+                aiAsyncExecutor,
+                () -> requestAudioWithLimit(voiceId, text, emotion, deadlineNanos)
+        );
         try {
             byte[] audio = future.get(typecastProperties.timeoutSeconds(), TimeUnit.SECONDS);
             if (audio == null || audio.length == 0) {
                 log.warn("[TypecastTts] 빈 오디오 응답 -> OpenAI TTS 폴백 (voiceId={}, model={}, emotion={})",
                         voiceId, typecastProperties.model(), emotion);
-                return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion);
+                return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
+                        .map(bytes -> new TtsAudioResult(bytes, true));
             }
-            return Optional.of(audio);
+            return Optional.of(new TtsAudioResult(audio, false));
         } catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
@@ -110,7 +118,27 @@ public class TypecastTtsClient implements TtsClient {
             future.cancel(true);
             log.warn("[TypecastTts] TTS 호출 실패 -> OpenAI TTS 폴백 (voiceId={}, model={}, emotion={}, reason={})",
                     voiceId, typecastProperties.model(), emotion, ex.getMessage());
-            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion);
+            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
+                    .map(bytes -> new TtsAudioResult(bytes, true));
+        }
+    }
+
+    private byte[] requestAudioWithLimit(String voiceId, String text, EmotionType emotion, long deadlineNanos) {
+        long waitMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+        boolean acquired;
+        try {
+            acquired = concurrencyLimiter.tryAcquire(waitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Typecast concurrency slot wait interrupted", ex);
+        }
+        if (!acquired) {
+            throw new IllegalStateException("Typecast concurrency slot wait timeout");
+        }
+        try {
+            return requestAudioWithPresetFallback(voiceId, text, emotion);
+        } finally {
+            concurrencyLimiter.release();
         }
     }
 
