@@ -168,17 +168,33 @@ class DialogueDraftValidatorTest {
     }
 
     @Test
-    void rejectsMultiSentenceNpcLineAndOversizedChoicesForCommLevel() {
+    void rejectsExcessiveSentencesAndOversizedChoicesForCommLevel() {
         String threeSentences = VALID_DRAFT_JSON.replace(
                 "나 오늘 그네 타고 진짜 신났는데 내 표정이 어때?",
                 "안녕! 나 오늘 그네 탔어. 기분이 어때?"
         );
         assertThat(validator.parseAndValidate(threeSentences, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 2))
+                .isPresent();
+
+        String fourSentences = VALID_DRAFT_JSON.replace(
+                "나 오늘 그네 타고 진짜 신났는데 내 표정이 어때?",
+                "안녕! 나 오늘 그네 탔어. 진짜 높이 올라갔거든. 기분이 어때?"
+        );
+        assertThat(validator.parseAndValidate(fourSentences, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 1))
+                .isEmpty();
+        assertThat(validator.parseAndValidate(fourSentences, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 2))
+                .isPresent();
+
+        String fiveSentences = VALID_DRAFT_JSON.replace(
+                "나 오늘 그네 타고 진짜 신났는데 내 표정이 어때?",
+                "안녕! 나 오늘 그네 탔어. 진짜 높이 올라갔거든. 바람도 시원했어. 기분이 어때?"
+        );
+        assertThat(validator.parseAndValidate(fiveSentences, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 2))
                 .isEmpty();
 
         String longChoiceJson = VALID_DRAFT_JSON.replace(
                 "기뻐 보여",
-                "오늘 날씨가 좋아서 기뻐 보여"
+                "오늘 날씨가 정말 좋아서 그런지 기분이 아주 기뻐 보여"
         );
         assertThat(validator.parseAndValidate(longChoiceJson, PlaceCode.PLAYGROUND, EmotionType.HAPPY, 1))
                 .isEmpty();

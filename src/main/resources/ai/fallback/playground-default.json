@@ -5,8 +5,8 @@
     {
       "turnNo": 1,
       "turnRole": "EMOTION",
-      "npcLine": "나 오늘 그네를 타서 신났는데 내 표정이 어때 보여?",
-      "hint": "내 입이 활짝 웃고 있어! 어떤 기분일까?",
+      "npcLine": "안녕, 마침 잘 왔어! 아까 놀이터에서 꼭 해 보고 싶었던 걸 드디어 성공했거든.\n지금 내 표정이 어때 보여?",
+      "hint": "내 입꼬리가 위로 올라가서 활짝 웃고 있어! 어떤 기분일까?",
       "choices": [
         {
           "index": 1,
@@ -15,7 +15,7 @@
           "isCorrect": true,
           "isUnknown": false,
           "choiceType": "COOPERATIVE",
-          "npcReaction": "맞아! 나 지금 정말 기뻐서 웃고 있어!"
+          "npcReaction": "맞아! 내 표정을 잘 봐 줬구나. 나 지금 정말 기분 좋아!"
         },
         {
           "index": 2,
@@ -24,7 +24,7 @@
           "isCorrect": false,
           "isUnknown": false,
           "choiceType": "DISTRACTOR",
-          "npcReaction": "나는 울고 있지 않아~ 내 눈이랑 입 모양을 한 번 더 자세히 살펴볼래?"
+          "npcReaction": "나는 울고 있지 않아! 내 눈이랑 입 모양을 한 번 더 천천히 살펴볼래?"
         },
         {
           "index": 3,
@@ -33,33 +33,33 @@
           "isCorrect": false,
           "isUnknown": true,
           "choiceType": "HELP_REQUEST",
-          "npcReaction": "괜찮아! 천천히 내 눈이랑 웃는 입을 보고 다시 골라보자."
+          "npcReaction": "괜찮아! 천천히 내 눈이랑 웃고 있는 입을 보고 다시 골라보자."
         }
       ]
     },
     {
       "turnNo": 2,
       "turnRole": "SITUATION",
-      "npcLine": "내가 오늘 혼자서 그네를 높이 탔는데 왜 기쁠까?",
-      "hint": "아까 내가 처음 해낸 놀이가 뭐였지? '그네'가 들어간 답을 찾아봐!",
+      "npcLine": "맞아, 나 지금 정말 기뻐! 사실 오늘 처음으로 혼자서 그네를 높이 타는 데 성공했거든.\n내가 왜 이렇게 기분 좋을까?",
+      "hint": "아까 내가 혼자서 처음 해냈다고 한 놀이가 뭐였지? '그네'가 들어간 보기를 찾아봐!",
       "choices": [
         {
           "index": 1,
-          "text": "그네를 높이 타서",
+          "text": "혼자 그네를 높이 타서",
           "emoji": "🛝",
           "isCorrect": true,
           "isUnknown": false,
           "choiceType": "COOPERATIVE",
-          "npcReaction": "응! 혼자서 높이 올라가서 정말 뿌듯하고 신났어!"
+          "npcReaction": "응, 맞아! 혼자서도 높이 올라가니까 정말 뿌듯하고 신났어!"
         },
         {
           "index": 2,
-          "text": "배가 고파서",
+          "text": "배가 고파서 밥을 먹어서",
           "emoji": "🍚",
           "isCorrect": false,
           "isUnknown": false,
           "choiceType": "DISTRACTOR",
-          "npcReaction": "밥은 이미 먹고 나왔어~ 내가 놀이터에서 혼자 처음 성공한 게 뭐였지?"
+          "npcReaction": "밥은 이미 먹고 나왔어! 방금 내가 놀이터에서 뭘 해냈다고 했는지 떠올려 볼래?"
         },
         {
           "index": 3,
@@ -68,15 +68,15 @@
           "isCorrect": false,
           "isUnknown": true,
           "choiceType": "HELP_REQUEST",
-          "npcReaction": "천천히 떠올려 보자. 내가 방금 그네를 높이 탔다고 했어!"
+          "npcReaction": "천천히 떠올려 보자. 내가 방금 혼자 그네를 높이 탔다고 했어!"
         }
       ]
     },
     {
       "turnNo": 3,
       "turnRole": "REACTION",
-      "npcLine": "그네를 높이 타서 기쁜 나한테 어떤 말을 해줄래?",
-      "hint": "신난 친구한테는 같이 기뻐하면서 칭찬하는 말을 해주면 좋아!",
+      "npcLine": "계속 연습했는데 드디어 해내서 아직도 두근거려!\n이렇게 기쁜 나한테 어떤 말을 해 줄래?",
+      "hint": "신난 친구한테는 같이 기뻐하면서 멋지다고 칭찬해 주면 좋아!",
       "choices": [
         {
           "index": 1,
@@ -85,16 +85,16 @@
           "isCorrect": true,
           "isUnknown": false,
           "choiceType": "COOPERATIVE",
-          "npcReaction": "고마워! 네가 칭찬해 주니까 기분이 두 배로 좋아졌어!"
+          "npcReaction": "고마워! 네가 그렇게 칭찬해 주니까 기분이 두 배로 좋아졌어!"
         },
         {
           "index": 2,
-          "text": "나는 집에 갈래",
+          "text": "나는 그냥 집에 갈래",
           "emoji": "🏠",
           "isCorrect": false,
           "isUnknown": false,
           "choiceType": "POLITE_REFUSAL",
-          "npcReaction": "조금만 더 이야기하고 가자~ 내가 기쁜 일에는 뭐라고 말해주면 좋을까?"
+          "npcReaction": "조금만 더 같이 이야기하자! 기쁜 친구한테 어울리는 말을 골라 볼래?"
         },
         {
           "index": 3,
@@ -110,7 +110,7 @@
     {
       "turnNo": 4,
       "turnRole": "CLOSING",
-      "npcLine": "이제 얼굴을 보면서 같이 기쁜 표정을 연습해 볼까?",
+      "npcLine": "같이 기뻐해 줘서 정말 고마워!\n이제 영상편지로 얼굴 보면서 인사해 볼까?",
       "hint": null,
       "choices": [
         {

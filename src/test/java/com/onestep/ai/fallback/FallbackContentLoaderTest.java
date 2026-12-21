@@ -20,8 +20,8 @@ class FallbackContentLoaderTest {
 
     @Test
     void loadsPlaygroundAndBakeryDefaultsMatchingSpec() {
-        assertValidDefaultDraft(loader.loadFromClasspath(PlaceCode.PLAYGROUND), PlaceCode.PLAYGROUND);
-        assertValidDefaultDraft(loader.loadFromClasspath(PlaceCode.BAKERY), PlaceCode.BAKERY);
+        assertValidDefaultDraft(loader.loadFromClasspath(PlaceCode.PLAYGROUND), PlaceCode.PLAYGROUND, 2);
+        assertValidDefaultDraft(loader.loadFromClasspath(PlaceCode.BAKERY), PlaceCode.BAKERY, 2);
     }
 
     @Test
@@ -89,13 +89,13 @@ class FallbackContentLoaderTest {
     void fallsBackToClasspathWhenDbJsonIsBroken() {
         SessionDialogueDraft draft = loader.load(PlaceCode.BAKERY, "{broken-json");
 
-        assertValidDefaultDraft(draft, PlaceCode.BAKERY);
+        assertValidDefaultDraft(draft, PlaceCode.BAKERY, 2);
     }
 
     @Test
     void adaptsFallbackDraftToCommLevel1And3() {
         SessionDialogueDraft l1Playground = loader.load(PlaceCode.PLAYGROUND, null, 1);
-        assertValidDefaultDraft(l1Playground, PlaceCode.PLAYGROUND);
+        assertValidDefaultDraft(l1Playground, PlaceCode.PLAYGROUND, 1);
         for (int i = 0; i < 3; i++) {
             DialogueChoice correct = l1Playground.turns().get(i).choices().stream()
                     .filter(c -> Boolean.TRUE.equals(c.isCorrect()))
@@ -106,7 +106,7 @@ class FallbackContentLoaderTest {
         }
 
         SessionDialogueDraft l3Bakery = loader.load(PlaceCode.BAKERY, null, 3);
-        assertValidDefaultDraft(l3Bakery, PlaceCode.BAKERY);
+        assertValidDefaultDraft(l3Bakery, PlaceCode.BAKERY, 3);
         assertThat(l3Bakery.turns().get(1).npcLine()).contains("생일");
         DialogueChoice l3Correct = l3Bakery.turns().get(1).choices().stream()
                 .filter(c -> Boolean.TRUE.equals(c.isCorrect()))
@@ -116,7 +116,7 @@ class FallbackContentLoaderTest {
                 .isBetween(4, 7);
     }
 
-    private void assertValidDefaultDraft(SessionDialogueDraft draft, PlaceCode expectedPlace) {
+    private void assertValidDefaultDraft(SessionDialogueDraft draft, PlaceCode expectedPlace, int commLevel) {
         assertThat(draft.fallback()).isTrue();
         assertThat(draft.placeCode()).isEqualTo(expectedPlace);
         assertThat(draft.turns()).hasSize(4);
@@ -126,9 +126,13 @@ class FallbackContentLoaderTest {
         assertThat(draft.turns().get(2).turnRole()).isEqualTo(TurnRole.REACTION);
         assertThat(draft.turns().get(3).turnRole()).isEqualTo(TurnRole.CLOSING);
 
+        int maxSentences = DialogueDraftValidator.maxSentencesForLevel(commLevel);
+        int maxLineLen = DialogueDraftValidator.maxLineLengthForLevel(commLevel);
+
         for (int i = 0; i < 3; i++) {
             DialogueTurn turn = draft.turns().get(i);
-            assertThat(DialogueDraftValidator.countSentences(turn.npcLine())).isEqualTo(1);
+            assertThat(DialogueDraftValidator.countSentences(turn.npcLine())).isBetween(1, maxSentences);
+            assertThat(turn.npcLine().length()).isLessThanOrEqualTo(maxLineLen);
             assertThat(turn.choices()).hasSize(3);
             assertThat(turn.choices().stream().filter(DialogueChoice::isUnknown).count()).isEqualTo(1);
             assertThat(turn.choices().stream().filter(c -> Boolean.TRUE.equals(c.isCorrect())).count()).isEqualTo(1);
@@ -142,7 +146,8 @@ class FallbackContentLoaderTest {
         }
 
         DialogueTurn closing = draft.turns().get(3);
-        assertThat(DialogueDraftValidator.countSentences(closing.npcLine())).isEqualTo(1);
+        assertThat(DialogueDraftValidator.countSentences(closing.npcLine())).isBetween(1, maxSentences);
+        assertThat(closing.npcLine().length()).isLessThanOrEqualTo(maxLineLen);
         assertThat(closing.choices()).hasSize(2);
         assertThat(closing.choices()).allSatisfy(choice -> assertThat(choice.isCorrect()).isNull());
         assertThat(closing.choices().stream().map(DialogueChoice::closingChoice).toList())
