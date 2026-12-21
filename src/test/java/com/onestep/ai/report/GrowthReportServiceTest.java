@@ -131,6 +131,15 @@ class GrowthReportServiceTest {
         assertThat(resp.detail().homeMissions().get(0).title()).isNotEqualTo("거울 보며 슬픔 표정 3초 놀이");
         assertThat(resp.updatedLearningProfile().lastHomeMission())
                 .isEqualTo(resp.detail().homeMissions().get(0).title());
+        // 임상 스냅샷(HIL/전문가 리포트 객관 데이터) 검증
+        assertThat(resp.detail().clinicalSnapshot()).isNotNull();
+        assertThat(resp.detail().clinicalSnapshot().firstTryAccuracy()).isEqualTo(100.0);
+        assertThat(resp.detail().clinicalSnapshot().avgEyeContactRatio()).isEqualTo(77.5);
+        assertThat(resp.detail().clinicalSnapshot().goalStatus()).isEqualTo("달성");
+        assertThat(resp.detail().clinicalSnapshot().turns()).hasSize(3);
+        assertThat(resp.detail().clinicalSnapshot().turns().get(0).promptCode()).isEqualTo("I");
+        assertThat(resp.detail().clinicalSnapshot().videoAttempts()).hasSize(2);
+        assertThat(resp.detail().clinicalSnapshot().safetyAlertCount()).isEqualTo(1);
     }
 
     @Test

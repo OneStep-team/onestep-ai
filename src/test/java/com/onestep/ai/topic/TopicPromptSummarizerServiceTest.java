@@ -94,4 +94,58 @@ class TopicPromptSummarizerServiceTest {
         verify(unusedModel, never()).chat(anyString());
         verify(unusedModel, never()).doChat(any(ChatRequest.class));
     }
+
+    @Test
+    void generatesPreviewAndCoachingTipWithoutMemoAndBlocksRiskTitleHint() {
+        GmsAiProperties props = new GmsAiProperties(
+                "dummy-key", null, null, null, null, null, null, null, 10, 60, false, false
+        );
+        ChatModel topicModel = mock(ChatModel.class);
+        when(topicModel.chat(any(ChatRequest.class)))
+                .thenReturn(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("""
+                                {"title":"지유가 기다리던 케이크가 품절됐어요","npcEmotion":"SAD","situation":"빵집에서 지유가 기다리던 케이크가 다 팔려 속상해합니다.","targetSkill":"위로하기","difficulty":2,"firstTurnPreview":{"npcLine":"다 팔렸대… 너무 속상해.","choices":[{"text":"아쉽겠다, 다른 빵 골라볼까?","recommended":true},{"text":"그냥 집에 가자","recommended":false},{"text":"잘 모르겠어","recommended":false}]},"coachingTip":"표정 단서를 하나만 짚고 5초 기다려 주세요."}
+                                """))
+                        .build());
+
+        Executor executor = Executors.newVirtualThreadPerTaskExecutor();
+        JsonMapper mapper = JsonMapper.builder().build();
+        SafetyGuardService safetyGuardService = spy(new SafetyGuardService(
+                new RuleBasedSafetyDetector(), new StabilizingMessageCatalog(), props, topicModel, executor, mapper
+        ));
+
+        TopicPromptSummarizerService service = new TopicPromptSummarizerService(
+                props, topicModel, new AiResilientExecutor(props, executor),
+                safetyGuardService, new SafetyInputGuardrail(safetyGuardService),
+                new ChildSafeJsonOutputGuardrail(mapper), mapper
+        );
+
+        TopicSummarizeResponse ok = service.summarize(new TopicSummarizeRequest(
+                PlaceCode.BAKERY, "", EmotionType.SAD, "", "위로하기", 2,
+                null, java.util.List.of(), java.util.List.of("지유가 아끼던 간식을 떨어뜨렸어요")
+        ));
+        assertThat(ok.blocked()).isFalse();
+        assertThat(ok.title()).isEqualTo("지유가 기다리던 케이크가 품절됐어요");
+        assertThat(ok.targetSkill()).isEqualTo("위로하기");
+        assertThat(ok.difficulty()).isEqualTo(2);
+        assertThat(ok.firstTurnPreview()).isNotNull();
+        assertThat(ok.firstTurnPreview().choices()).hasSize(3);
+        assertThat(ok.coachingTip()).contains("5초");
+
+        ChatModel unusedModel = mock(ChatModel.class);
+        SafetyGuardService unusedSafety = spy(new SafetyGuardService(
+                new RuleBasedSafetyDetector(), new StabilizingMessageCatalog(), props, unusedModel, executor, mapper
+        ));
+        TopicPromptSummarizerService blockedService = new TopicPromptSummarizerService(
+                props, unusedModel, new AiResilientExecutor(props, executor),
+                unusedSafety, new SafetyInputGuardrail(unusedSafety),
+                new ChildSafeJsonOutputGuardrail(mapper), mapper
+        );
+        TopicSummarizeResponse blocked = blockedService.summarize(new TopicSummarizeRequest(
+                PlaceCode.PLAYGROUND, "", EmotionType.ANGRY, "다 때려 부수고 싶어", null, null,
+                null, java.util.List.of(), java.util.List.of()
+        ));
+        assertThat(blocked.blocked()).isTrue();
+        verify(unusedModel, never()).doChat(any(ChatRequest.class));
+    }
 }

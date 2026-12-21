@@ -61,4 +61,40 @@ class TopicControllerTest {
         assertThat(response.blocked()).isTrue();
         assertThat(response.stabilizingMessage()).isNotBlank();
     }
+
+    @Test
+    void summarizeEndpointAllowsEmptyMemoWithExcludeTitlesInMockMode() {
+        RestClient client = RestClient.create("http://localhost:" + port);
+
+        TopicSummarizeResponse first = client.post()
+                .uri("/api/ai/topics/summarize")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new TopicSummarizeRequest(
+                        PlaceCode.BAKERY, "", EmotionType.SAD, "", "위로하기", 2,
+                        null, java.util.List.of(), java.util.List.of()
+                ))
+                .retrieve()
+                .body(TopicSummarizeResponse.class);
+
+        assertThat(first).isNotNull();
+        assertThat(first.blocked()).isFalse();
+        assertThat(first.targetSkill()).isEqualTo("위로하기");
+        assertThat(first.difficulty()).isEqualTo(2);
+        assertThat(first.firstTurnPreview()).isNotNull();
+        assertThat(first.firstTurnPreview().choices()).hasSize(3);
+        assertThat(first.coachingTip()).isNotBlank();
+
+        TopicSummarizeResponse second = client.post()
+                .uri("/api/ai/topics/summarize")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new TopicSummarizeRequest(
+                        PlaceCode.BAKERY, "", EmotionType.SAD, "", "위로하기", 2,
+                        null, java.util.List.of(), java.util.List.of(first.title())
+                ))
+                .retrieve()
+                .body(TopicSummarizeResponse.class);
+
+        assertThat(second).isNotNull();
+        assertThat(second.title()).isNotEqualTo(first.title());
+    }
 }

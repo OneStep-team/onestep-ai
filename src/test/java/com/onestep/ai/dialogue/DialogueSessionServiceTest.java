@@ -312,4 +312,40 @@ class DialogueSessionServiceTest {
                 .isNotEqualTo(TopicRecommendationEngine.builtinDefault(PlaceCode.BAKERY).title())
                 .contains("빵집");
     }
+
+    @Test
+    void enforcesPeerBanmalNoMirrorPromptRulesAndNaturalKoreanTemplates() {
+        DialoguePromptBuilder pb = new DialoguePromptBuilder();
+        ChildProfileContext profile = new ChildProfileContext(
+                1L, "하늘", 8, 2, "그네", null, null, List.of(), List.of(), "SUNNY", 21.0
+        );
+        String sys = pb.buildTopicAndDraftSystemPrompt();
+        String usr = pb.buildTopicAndDraftUserPrompt(
+                PlaceCode.PLAYGROUND, "민수", null,
+                new TopicRecommendationEngine.GeneratedTopicSeed(EmotionType.SAD, "위로하기", 2),
+                List.of(), profile, "가이드"
+        );
+        assertThat(sys).contains("반말").contains("존댓말").contains("거울").contains("영상편지").contains("정답 단어");
+        assertThat(usr).contains("하늘아");
+        assertThat(EmotionType.HAPPY.koreanModifier()).isEqualTo("기쁜");
+        assertThat(EmotionType.SAD.koreanModifier()).isEqualTo("슬픈");
+        assertThat(EmotionType.ANGRY.koreanModifier()).isEqualTo("화난");
+        assertThat(EmotionType.SURPRISED.koreanModifier()).isEqualTo("깜짝 놀란");
+        assertThat(EmotionType.NEUTRAL.koreanModifier()).isEqualTo("차분한");
+
+        com.onestep.ai.videoletter.CoachingAudioCache audioCache = new com.onestep.ai.videoletter.CoachingAudioCache(
+                mock(com.onestep.ai.videoletter.TtsClient.class),
+                new SessionDraftCache(),
+                Executors.newVirtualThreadPerTaskExecutor()
+        );
+        var prep = audioCache.prepareSession(
+                501L,
+                new com.onestep.ai.videoletter.PrepareVideoLetterRequest(
+                        PlaceCode.PLAYGROUND, "민수", "하늘", 2, EmotionType.SAD,
+                        "모래성 무너진 날", "모래성이 무너져서 손에 모래가 묻었어.", "위로하기", "괜찮아 같이 만들자"
+                )
+        );
+        assertThat(prep.greetingText()).doesNotContain("처럼 나처럼");
+        assertThat(prep.speechHintText()).doesNotContain(".이니까").contains("모래성 무너진 날");
+    }
 }

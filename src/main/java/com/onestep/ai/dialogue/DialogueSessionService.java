@@ -361,7 +361,7 @@ public class DialogueSessionService {
             );
         }
         String placeLabel = placeCode == PlaceCode.BAKERY ? "빵집" : "놀이터";
-        String alignedTitle = placeLabel + "에서 " + fallbackEmotion.koreanAdjective() + " 순간";
+        String alignedTitle = placeLabel + "에서 " + fallbackEmotion.koreanModifier() + " 순간";
         String firstLine = (fallbackDraft.turns() != null && !fallbackDraft.turns().isEmpty()
                 && fallbackDraft.turns().get(0).npcLine() != null
                 && !fallbackDraft.turns().get(0).npcLine().isBlank())
@@ -430,12 +430,12 @@ public class DialogueSessionService {
                 ? profile.weatherType().trim()
                 : "맑은";
         EmotionType emotion = seed.targetEmotion();
-        String title = placeLabel + "에서 " + interest + " " + emotion.koreanAdjective() + " 날";
+        String title = placeLabel + "에서 " + interest + " " + emotion.koreanModifier() + " 날";
         if (title.length() > 100) {
             title = title.substring(0, 100);
         }
         String situation = weatherLabel + " 날 " + placeLabel + "에서 " + interest
-                + " 이야기를 나누다가 " + emotion.koreanAdjective() + " 기분이 들었던 상황";
+                + " 이야기를 나누다가 " + emotion.koreanModifier() + " 기분이 들었던 상황";
         return new TopicCandidate(
                 null,
                 placeCode,
@@ -618,19 +618,27 @@ public class DialogueSessionService {
     ) {
         EmotionType emotion = topic.npcEmotion();
         String emotionWord = emotion.koreanAdjective();
+        String emotionModifier = emotion.koreanModifier();
+        String emotionState = switch (emotion) {
+            case HAPPY -> "기뻐";
+            case SAD -> "속상하고 슬퍼";
+            case ANGRY -> "화가 났어";
+            case SURPRISED -> "깜짝 놀랐어";
+            case NEUTRAL -> "차분해";
+        };
         String oppositeWord = emotion == EmotionType.HAPPY ? "슬퍼 보여" : "기뻐 보여";
         String oppositeEmoji = emotion == EmotionType.HAPPY ? "😢" : "😄";
         String correctEmoji = emotionEmoji(emotion);
 
         String turn1Line = profile.commLevel() == 1
-                ? "나 지금 " + emotionWord + " 보이는데 어때?"
+                ? "나 지금 얼굴이 어때 보여?"
                 : KoreanParticles.vocative(profile.nickname()) + ", 나 지금 기분이 어때 보여?";
         String turn1ChoiceCorrect = profile.commLevel() == 1 ? emotionWord : emotionWord + " 보여";
-        String turn1Hint = "내 표정을 잘 봐! 지금 " + emotionWord + ".";
+        String turn1Hint = "내 표정을 잘 봐! 나 지금 " + emotionState + "!";
 
         DialogueTurn turn1 = new DialogueTurn(1, TurnRole.EMOTION, turn1Line, turn1Hint, List.of(
                 new DialogueChoice(1, turn1ChoiceCorrect, correctEmoji, true, false, ChoiceType.COOPERATIVE, null,
-                        "맞아! 나 지금 정말 " + emotionWord + "!"),
+                        "맞아! 나 지금 정말 " + emotionState + "!"),
                 new DialogueChoice(2, oppositeWord, oppositeEmoji, false, false, ChoiceType.DISTRACTOR, null,
                         "조금 다르게 보였구나! 내 표정을 한 번 더 봐줄래?"),
                 new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
@@ -675,7 +683,7 @@ public class DialogueSessionService {
                 null,
                 List.of(
                         new DialogueChoice(1, "영상편지 보내기", "📹", null, false, ChoiceType.COOPERATIVE,
-                                ClosingChoice.VIDEO_LETTER, "좋아! 화면에서 " + emotionWord + " 표정으로 인사해 줘!"),
+                                ClosingChoice.VIDEO_LETTER, "좋아! 화면에서 " + emotionModifier + " 표정으로 인사해 줘!"),
                         new DialogueChoice(2, "종료", "👋", null, false, ChoiceType.POLITE_REFUSAL,
                                 ClosingChoice.QUIT, "오늘 함께 이야기해서 즐거웠어! 또 만나자!")
                 )

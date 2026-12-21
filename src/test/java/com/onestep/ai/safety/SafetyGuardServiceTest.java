@@ -1,7 +1,7 @@
 package com.onestep.ai.safety;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -9,9 +9,14 @@ import static org.mockito.Mockito.when;
 
 import com.onestep.ai.common.model.AlertCategory;
 import com.onestep.ai.config.GmsAiProperties;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.json.JsonMapper;
 
 class SafetyGuardServiceTest {
@@ -33,9 +38,9 @@ class SafetyGuardServiceTest {
     @Test
     void tier2LlmFailsClosedWhenRiskTrueButCategoryIsNoneOrLowercase() {
         ChatModel llm = mock(ChatModel.class);
-        when(llm.chat(anyString()))
-                .thenReturn("```json\n{\"risk\":true,\"category\":\"NONE\"}\n```")
-                .thenReturn("{\"risk\":true,\"category\":\"self_harm\"}");
+        when(llm.chat(any(SystemMessage.class), any(UserMessage.class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("```json\n{\"risk\":true,\"category\":\"NONE\"}\n```")).build())
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("{\"risk\":true,\"category\":\"self_harm\"}")).build());
 
         SafetyGuardService service = createLiveLikeService(llm);
 
@@ -55,8 +60,8 @@ class SafetyGuardServiceTest {
     @Test
     void tier2LlmHandlesSafeOrExceptionGracefullyAndSkipsWhenNoSoftCue() {
         ChatModel llm = mock(ChatModel.class);
-        when(llm.chat(anyString()))
-                .thenReturn("{\"risk\":false,\"category\":\"NONE\"}")
+        when(llm.chat(any(SystemMessage.class), any(UserMessage.class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("{\"risk\":false,\"category\":\"NONE\"}")).build())
                 .thenThrow(new IllegalStateException("GMS timeout"));
 
         SafetyGuardService service = createLiveLikeService(llm);
@@ -66,10 +71,15 @@ class SafetyGuardServiceTest {
         assertThat(everyday.blocked()).isFalse();
         verifyNoInteractions(llm);
 
-        // soft cue + risk=false -> 통과
-        SafetyCheckResult safeSoftCue = service.checkText("오늘 너무 괴로워서 잠깐 쉬고 싶어");
+        // soft cue + risk=false -> 통과, 지시문과 발화는 분리 전송
+        String childText = "오늘 너무 괴로워서 잠깐 쉬고 싶어";
+        SafetyCheckResult safeSoftCue = service.checkText(childText);
         assertThat(safeSoftCue.blocked()).isFalse();
-        verify(llm).chat(anyString());
+        ArgumentCaptor<SystemMessage> systemCaptor = ArgumentCaptor.forClass(SystemMessage.class);
+        ArgumentCaptor<UserMessage> userCaptor = ArgumentCaptor.forClass(UserMessage.class);
+        verify(llm).chat(systemCaptor.capture(), userCaptor.capture());
+        assertThat(systemCaptor.getValue().text()).doesNotContain(childText);
+        assertThat(userCaptor.getValue().singleText()).isEqualTo(childText);
 
         // LLM 예외 시 Fail-Closed로 안전 차단
         SafetyCheckResult exceptionFallback = service.checkText("너무 괴로워");

@@ -13,8 +13,13 @@ import com.onestep.ai.report.ClinicalMetricsSummary.ConsolidatedAlert;
 import com.onestep.ai.report.ClinicalMetricsSummary.ReceptiveExpressiveGap;
 import com.onestep.ai.report.ClinicalMetricsSummary.TurnAnalysis;
 import com.onestep.ai.report.ClinicalMetricsSummary.VideoPromptLevel;
+import com.onestep.ai.report.GrowthReportDetail.AlertSnapshot;
+import com.onestep.ai.report.GrowthReportDetail.AttemptSnapshot;
 import com.onestep.ai.report.GrowthReportDetail.HomeMissionItem;
 import com.onestep.ai.report.GrowthReportDetail.NextSessionPlan;
+import com.onestep.ai.report.GrowthReportDetail.SessionClinicalSnapshot;
+import com.onestep.ai.report.GrowthReportDetail.TurnSnapshot;
+import java.util.ArrayList;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
@@ -115,6 +120,8 @@ public class GrowthReportService {
             retryRecommended = execResult.fallback();
             elapsedMs = execResult.elapsedMs();
         }
+
+        detail = detail.withClinicalSnapshot(buildClinicalSnapshot(req, metrics, bundle.resolvedVideoAttempts(), targetSkill));
 
         String summary = formatter.formatSummary(req, metrics, detail);
         String homeMission = formatter.formatHomeMission(detail);
@@ -359,6 +366,138 @@ public class GrowthReportService {
     private static EmotionType nextRotationEmotion(EmotionType current) {
         EmotionType[] values = EmotionType.values();
         return values[(current.ordinal() + 1) % values.length];
+    }
+
+    private static SessionClinicalSnapshot buildClinicalSnapshot(
+            ReportGenerateRequest req,
+            ClinicalMetricsSummary m,
+            List<ReportGenerateRequest.VideoLetterAttemptMetric> videoAttempts,
+            String targetSkill
+    ) {
+        String placeName = req.placeCode() == PlaceCode.BAKERY ? "빵집" : "놀이터";
+        String targetEmotion = req.targetEmotion() != null ? req.targetEmotion().name() : null;
+        String closingChoice = req.closingChoice() != null ? req.closingChoice().name() : null;
+        Double firstTryAccuracy = m.turnSummaries().isEmpty() ? null : m.overallFirstTryAccuracy();
+
+        List<TurnSnapshot> turns = m.turnSummaries().stream()
+                .map(t -> new TurnSnapshot(
+                        t.turnNo(),
+                        t.turnRole() != null ? t.turnRole().name() : "UNKNOWN",
+                        t.firstTryCorrect(),
+                        t.totalAttempts(),
+                        promptCode(t.promptLevel()),
+                        t.avgResponseLatencyMs(),
+                        turnNote(t)
+                ))
+                .toList();
+
+        List<AttemptSnapshot> attempts = videoAttempts.stream()
+                .map(a -> new AttemptSnapshot(
+                        a.attemptNo(),
+                        a.isGuided(),
+                        a.targetEmotion() != null ? a.targetEmotion().name() : null,
+                        a.detectedEmotion() != null ? a.detectedEmotion().name() : null,
+                        a.confidence(),
+                        a.eyeContactRatio(),
+                        a.speechWordCount(),
+                        a.speechText(),
+                        a.isSuccess(),
+                        a.isBlocked(),
+                        a.exceptionType() != null ? a.exceptionType().name() : null
+                ))
+                .toList();
+
+        List<AlertSnapshot> alerts = m.consolidatedAlerts().stream()
+                .map(a -> new AlertSnapshot(
+                        a.source() != null ? a.source().name() : "UNKNOWN",
+                        a.category() != null ? a.category().name() : "UNKNOWN",
+                        a.detectedText()
+                ))
+                .toList();
+
+        long independentCount = m.turnSummaries().stream().filter(TurnAnalysis::firstTryCorrect).count();
+        int totalTurns = m.turnSummaries().size();
+        String goalStatus;
+        String goalDetail;
+        boolean receptiveStrong = totalTurns > 0 && m.overallFirstTryAccuracy() >= 99.0;
+        boolean receptivePartial = totalTurns > 0 && m.overallFirstTryAccuracy() >= 50.0;
+        if (!m.videoLetterPerformed()) {
+            if (receptiveStrong) {
+                goalStatus = "달성";
+                goalDetail = "수용 " + independentCount + "/" + totalTurns + " 독립 (대화 회기)";
+            } else if (receptivePartial) {
+                goalStatus = "부분 달성";
+                goalDetail = "수용 " + independentCount + "/" + totalTurns + " 독립 (영상편지 미실시)";
+            } else {
+                goalStatus = "미달성";
+                goalDetail = "수용 " + independentCount + "/" + totalTurns + " 독립, 추가 촉구 필요";
+            }
+        } else if (receptiveStrong && m.videoSucceeded()) {
+            goalStatus = "달성";
+            goalDetail = "수용 " + independentCount + "/" + totalTurns + " 독립, 표현 충족";
+        } else if (receptivePartial || m.videoSucceeded()) {
+            goalStatus = "부분 달성";
+            goalDetail = "수용 " + independentCount + "/" + totalTurns + " 독립, 표현 "
+                    + (m.videoSucceeded() ? "충족" : "추가 연습 필요");
+        } else {
+            goalStatus = "미달성";
+            goalDetail = "수용 " + independentCount + "/" + totalTurns + " 독립, 표현 미충족";
+        }
+
+        List<String> functions = new ArrayList<>();
+        if (m.turnSummaries().stream().anyMatch(t -> t.turnRole() == com.onestep.ai.common.model.TurnRole.EMOTION && t.firstTryCorrect())) {
+            functions.add("감정 명명");
+        }
+        if (m.turnSummaries().stream().anyMatch(t -> t.turnRole() == com.onestep.ai.common.model.TurnRole.SITUATION && t.firstTryCorrect())) {
+            functions.add("원인 추론");
+        }
+        if (m.videoSucceeded()) {
+            functions.add(targetSkill + " 표현");
+        } else if (m.turnSummaries().stream().anyMatch(t -> t.turnRole() == com.onestep.ai.common.model.TurnRole.REACTION)) {
+            functions.add("화용 반응 선택");
+        }
+
+        return new SessionClinicalSnapshot(
+                placeName,
+                req.npcName(),
+                targetEmotion,
+                targetSkill,
+                req.durationSeconds(),
+                closingChoice,
+                firstTryAccuracy,
+                m.avgEyeContactRatio(),
+                m.eyeContactDeltaFromPrev(),
+                m.avgSpeechWordCount(),
+                m.receptiveExpressiveGap().name(),
+                goalStatus,
+                goalDetail,
+                List.copyOf(functions),
+                m.confusedEmotions(),
+                m.safetyAlertCount(),
+                turns,
+                attempts,
+                alerts
+        );
+    }
+
+    private static String promptCode(ClinicalMetricsSummary.PromptLevel level) {
+        return switch (level) {
+            case INDEPENDENT -> "I";
+            case VERBAL_HINT -> "V";
+            case VISUAL_HIGHLIGHT -> "Vis";
+            case UNKNOWN_ASSISTED -> "V";
+            case NOT_RECORDED -> "-";
+        };
+    }
+
+    private static String turnNote(TurnAnalysis t) {
+        return switch (t.promptLevel()) {
+            case INDEPENDENT -> "단서 기반 독립 정반응";
+            case VERBAL_HINT -> "언어적 힌트 제공 후 정반응";
+            case VISUAL_HIGHLIGHT -> "시각적 강조 촉구 후 정반응";
+            case UNKNOWN_ASSISTED -> "도움 요청('잘 모르겠어') 후 해결";
+            case NOT_RECORDED -> "기록 없음";
+        };
     }
 
     private static String promptLevelKorean(ClinicalMetricsSummary.PromptLevel level) {

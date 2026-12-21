@@ -8,18 +8,20 @@ import java.util.Map;
  * ERD v5 5감정 공식 Enum (practice_topics.npc_emotion, video_letter_attempts).
  */
 public enum EmotionType {
-    HAPPY("기쁨", "기뻐"),
-    SAD("슬픔", "슬퍼"),
-    ANGRY("화남", "화나"),
-    SURPRISED("놀람", "놀라"),
-    NEUTRAL("평온", "차분해");
+    HAPPY("기쁨", "기뻐", "기쁜"),
+    SAD("슬픔", "슬퍼", "슬픈"),
+    ANGRY("화남", "화나", "화난"),
+    SURPRISED("놀람", "놀라", "깜짝 놀란"),
+    NEUTRAL("평온", "차분해", "차분한");
 
     private final String koreanNoun;
     private final String koreanAdjective;
+    private final String koreanModifier;
 
-    EmotionType(String koreanNoun, String koreanAdjective) {
+    EmotionType(String koreanNoun, String koreanAdjective, String koreanModifier) {
         this.koreanNoun = koreanNoun;
         this.koreanAdjective = koreanAdjective;
+        this.koreanModifier = koreanModifier;
     }
 
     public String koreanNoun() {
@@ -28,6 +30,10 @@ public enum EmotionType {
 
     public String koreanAdjective() {
         return koreanAdjective;
+    }
+
+    public String koreanModifier() {
+        return koreanModifier;
     }
 
     public static EmotionType parseOrDefault(String raw, EmotionType fallback) {

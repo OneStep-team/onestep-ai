@@ -479,15 +479,12 @@ public class CoachingAudioCache {
             return childVocative + ", 나 " + npcCopula + "! 아까 '" + topicTitle + "' 이야기 기억나지? 내 표정을 보고 "
                     + emotionAction + " 네 생각을 말해 줄래?";
         }
-        return childVocative + ", 나 " + npcCopula + "! 아까 '" + topicTitle + "' 이야기처럼 나처럼 "
+        return childVocative + ", 나 " + npcCopula + "! 아까 '" + topicTitle + "' 이야기 기억나지? 나랑 같이 "
                 + emotionAction + " 한 마디 해 줄래?";
     }
 
     private static String buildSpeechHintText(String topicTitle, String situation, String modelSpeech) {
-        String context = (situation != null && !situation.isBlank() && situation.length() <= 35)
-                ? situation
-                : "'" + topicTitle + "' 상황";
-        return context + "이니까, '" + modelSpeech + "'처럼 다정하게 말해 볼까?";
+        return "지금 '" + topicTitle + "' 상황이잖아! '" + modelSpeech + "' 이렇게 다정하게 말해 볼까?";
     }
 
     private static String buildSuccessText(String childName, String npcName, EmotionType emotion, String topicTitle) {
