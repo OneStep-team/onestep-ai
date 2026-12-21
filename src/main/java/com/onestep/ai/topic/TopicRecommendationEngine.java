@@ -175,9 +175,9 @@ public class TopicRecommendationEngine {
             long count = emotionCounts.getOrDefault(emotion, 0L);
             double weight = 1.0 / (1.0 + count * 1.5);
             if (lastEmotion == emotion) {
-                weight *= 0.25;
+                weight = 0.0;
             }
-            if (weakestEmotion == emotion) {
+            if (weakestEmotion == emotion && weight > 0.0) {
                 weight *= 1.5;
             }
             emotionWeights[i] = weight;
@@ -207,17 +207,37 @@ public class TopicRecommendationEngine {
                 ? profile.weakestTargetSkill().trim()
                 : null;
 
+        String lastSkill = (window.isEmpty() || window.get(0).targetSkill() == null || window.get(0).targetSkill().isBlank())
+                ? null
+                : window.get(0).targetSkill().trim();
+
         double[] skillWeights = new double[skillPool.size()];
         double skillTotal = 0.0;
         for (int i = 0; i < skillPool.size(); i++) {
             String skill = skillPool.get(i);
             long count = skillCounts.getOrDefault(skill, 0L);
             double weight = 1.0 / (1.0 + count * 1.5);
-            if (weakestSkill != null && skill.contains(weakestSkill)) {
+            if (skillPool.size() > 1 && lastSkill != null && lastSkill.equals(skill)) {
+                weight = 0.0;
+            }
+            if (weakestSkill != null && skill.contains(weakestSkill) && weight > 0.0) {
                 weight *= 1.5;
             }
             skillWeights[i] = weight;
             skillTotal += weight;
+        }
+        if (skillTotal <= 0.0) {
+            skillTotal = 0.0;
+            for (int i = 0; i < skillPool.size(); i++) {
+                String skill = skillPool.get(i);
+                long count = skillCounts.getOrDefault(skill, 0L);
+                double weight = 1.0 / (1.0 + count * 1.5);
+                if (weakestSkill != null && skill.contains(weakestSkill)) {
+                    weight *= 1.5;
+                }
+                skillWeights[i] = weight;
+                skillTotal += weight;
+            }
         }
         String pickedSkill = skillPool.get(pickWeightedIndex(skillWeights, skillTotal, rng));
         int difficulty = profile != null ? Math.clamp(profile.commLevel(), 1, 3) : 2;
@@ -369,13 +389,18 @@ public class TopicRecommendationEngine {
     private static int pickWeightedIndex(double[] weights, double totalWeight, RandomGenerator rng) {
         double roll = rng.nextDouble() * totalWeight;
         double cumulative = 0.0;
+        int lastPositive = 0;
         for (int i = 0; i < weights.length; i++) {
+            if (weights[i] <= 0.0) {
+                continue;
+            }
+            lastPositive = i;
             cumulative += weights[i];
-            if (roll <= cumulative) {
+            if (roll < cumulative) {
                 return i;
             }
         }
-        return weights.length - 1;
+        return lastPositive;
     }
 
     private static boolean isCustomTitle(String rawTitle, Set<String> customTitles) {

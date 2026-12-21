@@ -30,7 +30,7 @@ public class DialoguePromptBuilder {
                - level=2: npcLine 35자 이내 1문장, 선택지 2~4어절
                - level=3: npcLine 45자 이내 1문장, 선택지 4~7어절
             4. 3개 학습 턴 + 마무리 대사 1줄만 압축 JSON으로 작성하세요 ('잘 모르겠어'와 4턴 선택지는 서버가 자동 추가):
-               - turns[0] (1턴 감정 읽기): NPC 표정·기분을 묻는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
+               - turns[0] (1턴 감정 읽기): 이번 주제·장소의 짧은 상황 단서(예: "방금 딸기빵을 샀는데", "미끄럼틀 앞에서")를 1개 자연스럽게 넣어 NPC 표정·기분을 묻는 line(감정 단어 자체는 직접 말하지 말 것), 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
                - turns[1] (2턴 상황 이해): 감정의 이유를 묻는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
                - turns[2] (3턴 반응 고르기): 아동이 해줄 공감 말을 고르게 하는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
                - closingLine (4턴 마무리 대사): 영상편지로 표정 연습을 권유하는 1문장
@@ -56,7 +56,7 @@ public class DialoguePromptBuilder {
                - level=2: npcLine 35자 이내 1문장, 선택지 2~4어절
                - level=3: npcLine 45자 이내 1문장, 선택지 4~7어절
             5. 3개 학습 턴 + 마무리 대사 1줄만 압축 JSON으로 작성하세요 ('잘 모르겠어'와 4턴 선택지는 서버가 자동 추가):
-               - turns[0] (1턴 감정 읽기): NPC 표정·기분을 묻는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
+               - turns[0] (1턴 감정 읽기): 이번 주제·장소의 짧은 상황 단서(예: "방금 딸기빵을 샀는데", "미끄럼틀 앞에서")를 1개 자연스럽게 넣어 NPC 표정·기분을 묻는 line(감정 단어 자체는 직접 말하지 말 것), 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
                - turns[1] (2턴 상황 이해): 감정의 이유를 묻는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
                - turns[2] (3턴 반응 고르기): 아동이 해줄 공감 말을 고르게 하는 line, 힌트 hint, 정답 ok(t,e,r), 오답 no(t,e,r)
                - closingLine (4턴 마무리 대사): 영상편지로 표정 연습을 권유하는 1문장

@@ -103,7 +103,22 @@ class TopicRecommendationEngineTest {
                 happyCount++;
             }
         }
-        assertThat(sadCount).isGreaterThan(happyCount);
+        assertThat(happyCount).isZero();
+        assertThat(sadCount).isGreaterThan(0);
+
+        // 직전 목표 기술(차례 기다리기)도 후보가 2개 이상이면 연속 선택되지 않는다
+        List<CreateDraftRequest.RecentTopicSummary> recentWithSkill = List.of(
+                new CreateDraftRequest.RecentTopicSummary("빵집 대기", EmotionType.NEUTRAL, "기다리기"),
+                new CreateDraftRequest.RecentTopicSummary("놀이터 인사", EmotionType.HAPPY, "감정 공감")
+        );
+        Random skillRng = new Random(123L);
+        for (int i = 0; i < 60; i++) {
+            TopicRecommendationEngine.GeneratedTopicSeed seed = engine.selectGenerationSeed(
+                    PlaceCode.PLAYGROUND, sampleCandidates(), recentWithSkill, cappedProfile, skillRng
+            );
+            assertThat(seed.targetEmotion()).isNotEqualTo(EmotionType.NEUTRAL);
+            assertThat(seed.targetSkill()).isNotEqualTo("기다리기");
+        }
 
         // 커스텀 비중이 40% 미만이면 가중치에 따라 커스텀이 선택될 수 있음
         ChildProfileContext eligibleProfile = new ChildProfileContext(

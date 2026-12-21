@@ -34,6 +34,12 @@ public class WhisperSttClient {
     private static final Set<String> SUPPORTED_EXTENSIONS = Set.of(
             ".flac", ".m4a", ".mp3", ".mp4", ".mpeg", ".mpga", ".oga", ".ogg", ".wav", ".webm"
     );
+    private static final java.util.List<String> WHISPER_HALLUCINATION_PHRASES = java.util.List.of(
+            "시청해주셔서", "다음영상", "영상에서만나", "구독과좋아요", "구독좋아요",
+            "알림설정", "끝까지시청", "오늘영상은", "댓글로남겨", "구독자여러분",
+            "한글자막", "자막제공", "배달의민족", "mbc뉴스", "kbs뉴스", "sbs뉴스",
+            "ytn", "이덕영입니다", "영상편집", "아프리카tv"
+    );
 
     record ResolvedAudioFormat(String filename, String mimeType) {
     }
@@ -109,8 +115,20 @@ public class WhisperSttClient {
                 return SttResult.empty();
             }
             JsonNode node = jsonMapper.readTree(rawResponse);
+            if (isSilenceByVerboseSegments(node)) {
+                log.info("[WhisperStt] verbose_json 무음 구간 감지 -> 빈 발화 처리: bytes={}, filename={}",
+                        audioBytes.length, resolved.filename());
+                return SttResult.empty();
+            }
             String text = node.path("text").asString("").trim();
-            return text.isEmpty() ? SttResult.empty() : SttResult.ok(text);
+            if (text.isEmpty()) {
+                return SttResult.empty();
+            }
+            if (isLikelyWhisperHallucination(text, promptHint)) {
+                log.info("[WhisperStt] Whisper 무음 환각 필터링 -> 빈 발화 처리: text={}", text);
+                return SttResult.empty();
+            }
+            return SttResult.ok(text);
         } catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
@@ -174,6 +192,8 @@ public class WhisperSttClient {
 
             writeFormField(out, boundary, "model", resolvedModel);
             writeFormField(out, boundary, "language", "ko");
+            writeFormField(out, boundary, "temperature", "0");
+            writeFormField(out, boundary, "response_format", "verbose_json");
             if (promptHint != null && !promptHint.isBlank()) {
                 writeFormField(out, boundary, "prompt", promptHint.trim());
             }
@@ -298,6 +318,74 @@ public class WhisperSttClient {
             case "audio/mpeg" -> ".mp3";
             default -> ".webm";
         };
+    }
+
+    static boolean isSilenceByVerboseSegments(JsonNode node) {
+        if (node == null) {
+            return false;
+        }
+        JsonNode segments = node.path("segments");
+        if (!segments.isArray() || segments.isEmpty()) {
+            return false;
+        }
+        boolean allHighNoSpeech = true;
+        double noSpeechSum = 0.0;
+        double logProbSum = 0.0;
+        int logProbCount = 0;
+        for (JsonNode seg : segments) {
+            double noSpeechProb = seg.path("no_speech_prob").asDouble(0.0);
+            noSpeechSum += noSpeechProb;
+            if (noSpeechProb < 0.75) {
+                allHighNoSpeech = false;
+            }
+            if (seg.has("avg_logprob")) {
+                logProbSum += seg.path("avg_logprob").asDouble(0.0);
+                logProbCount++;
+            }
+        }
+        if (allHighNoSpeech) {
+            return true;
+        }
+        double avgNoSpeech = noSpeechSum / segments.size();
+        double avgLogProb = logProbCount > 0 ? (logProbSum / logProbCount) : 0.0;
+        return avgNoSpeech >= 0.80 && logProbCount > 0 && avgLogProb < -1.0;
+    }
+
+    static boolean isLikelyWhisperHallucination(String text, String promptHint) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String compactText = compactForHallucinationCheck(text);
+        if (compactText.isEmpty()) {
+            return true;
+        }
+        for (String phrase : WHISPER_HALLUCINATION_PHRASES) {
+            if (compactText.contains(phrase)) {
+                return true;
+            }
+        }
+        if (promptHint != null && !promptHint.isBlank()) {
+            String compactPrompt = compactForHallucinationCheck(promptHint);
+            if (!compactPrompt.isEmpty() && compactText.equals(compactPrompt)) {
+                return true;
+            }
+            // 무음 구간에서 Whisper가 prompt의 일부(topicTitle 또는 targetSkill)만 반복 출력하는 부분 에코 환각 차단
+            String remaining = compactText;
+            for (String part : promptHint.split(",")) {
+                String compactPart = compactForHallucinationCheck(part);
+                if (compactPart.length() >= 2) {
+                    remaining = remaining.replace(compactPart, "");
+                }
+            }
+            if (remaining.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String compactForHallucinationCheck(String s) {
+        return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{IsHangul}\\p{IsAlphabetic}\\p{IsDigit}]", "");
     }
 
     static String sanitizeFilename(String filename) {

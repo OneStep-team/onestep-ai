@@ -287,6 +287,7 @@ class VideoLetterServiceTest {
         ), null);
 
         assertThat(caseA.isSuccess()).isTrue();
+        assertThat(caseA.npcReaction()).isNotBlank().isNotEqualTo(prep.successText());
         assertThat(caseA.playEndingAnimation()).isTrue();
         assertThat(caseA.failureReason()).isEqualTo(VideoLetterFailureReason.NONE);
         assertThat(caseA.feedbackAudios()).extracting(FeedbackAudioClip::kind)
@@ -539,19 +540,102 @@ class VideoLetterServiceTest {
 
     @Test
     void matchesExpandedNaturalChildEmpathyKeywordsAndPreservesTier2LlmPath() {
-        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.HAPPY, "와 맛있겠다 나도 좋아!", null, false))
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.HAPPY, "와 맛있겠다 정말 기뻐!", null, false))
                 .contains(true);
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SAD, "울지 마 내가 도와줄게", null, false))
                 .contains(true);
-        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "새치기하면 안 돼 사과해", null, false))
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "새치기하면 사과해야지", null, false))
                 .contains(true);
-        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SURPRISED, "어머 진짜 조심해", null, false))
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SURPRISED, "깜짝 놀랐겠다 조심해", null, false))
                 .contains(true);
-        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "안녕 같이 하자", null, false))
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "잠깐 쉬면서 천천히 하자", null, false))
                 .contains(true);
-        // Tier-2 LLM 테스트 문구는 키워드 룰에서 걸리지 않아야 함
+        // 범용 일상어·부정/회피·Whisper 환각·Tier-2 자유 발화는 키워드 룰에서 걸리지 않고 LLM으로 위임되어야 함
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.HAPPY, "오늘 딸기 크림 진짜 달콤해 보여", null, false))
                 .isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "안녕", null, false))
+                .isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "안녕 같이 하자", null, false))
+                .isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "오늘도 시청해 주셔서 감사드리고, 다음 영상에서 만나요!", null, false))
+                .isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.HAPPY, "안 기뻐", null, false))
+                .isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "하기 싫어", null, false))
+                .isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SAD, "진짜 모르겠어", null, false))
+                .isEmpty();
+    }
+
+    @Test
+    void filtersWhisperHallucinationsAndSilentVerboseJsonSegments() throws IOException {
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("오늘도 시청해 주셔서 감사드리고, 다음 영상에서 만나요!", null))
+                .isTrue();
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("구독과 좋아요 부탁드립니다", null))
+                .isTrue();
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("MBC 뉴스 이덕영입니다", null))
+                .isTrue();
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("생일 케이크, 감정 공감", "생일 케이크, 감정 공감"))
+                .isTrue();
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("정중한 거절하기, 정중한 거절하기", "눈 오는 날 모래놀이 거절하기, 정중한 거절하기"))
+                .isTrue();
+        assertThat(WhisperSttClient.isLikelyWhisperHallucination("생일 축하해 정말 기뻐", "생일 케이크, 감정 공감"))
+                .isFalse();
+
+        byte[] payload = WhisperSttClient.buildMultipartPayload(
+                "b5", "AUDIO".getBytes(StandardCharsets.UTF_8), "voice.webm", "audio/webm", "whisper-1", "생일 케이크"
+        );
+        assertThat(new String(payload, StandardCharsets.UTF_8))
+                .contains("name=\"temperature\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n0")
+                .contains("name=\"response_format\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nverbose_json");
+
+        String[] bodyToReturn = {
+                "{\"text\":\"오늘도 시청해 주셔서 감사드리고, 다음 영상에서 만나요!\",\"segments\":[{\"no_speech_prob\":0.12,\"avg_logprob\":-0.3}]}"
+        };
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/audio/transcriptions", exchange -> {
+            byte[] resp = bodyToReturn[0].getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, resp.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(resp);
+            }
+        });
+        server.start();
+        try {
+            GmsAiProperties props = new GmsAiProperties(
+                    "dummy-key", "http://127.0.0.1:" + server.getAddress().getPort(),
+                    null, null, null, null, "whisper-1", null, 5, 60, false, false
+            );
+            WhisperSttClient stt = new WhisperSttClient(
+                    RestClient.create(props.baseUrl()), props, Executors.newVirtualThreadPerTaskExecutor(), JsonMapper.builder().build()
+            );
+
+            // 1) 텍스트 환각 패턴 -> empty
+            WhisperSttClient.SttResult hallucinated = stt.transcribeWithResult(
+                    "AUDIO".getBytes(StandardCharsets.UTF_8), "voice.webm", "audio/webm", "친구와의 대화"
+            );
+            assertThat(hallucinated.failed()).isFalse();
+            assertThat(hallucinated.text()).isEmpty();
+
+            // 2) verbose_json 모든 segment no_speech_prob >= 0.75 -> empty
+            bodyToReturn[0] = "{\"text\":\"안녕하세요\",\"segments\":[{\"no_speech_prob\":0.82,\"avg_logprob\":-0.9}]}";
+            WhisperSttClient.SttResult silentSeg = stt.transcribeWithResult(
+                    "AUDIO".getBytes(StandardCharsets.UTF_8), "voice.webm", "audio/webm", "친구와의 대화"
+            );
+            assertThat(silentSeg.failed()).isFalse();
+            assertThat(silentSeg.text()).isEmpty();
+
+            // 3) 정상 발화 (낮은 no_speech_prob) -> 정상 텍스트 반환
+            bodyToReturn[0] = "{\"text\":\"생일 축하해 정말 기뻐\",\"segments\":[{\"no_speech_prob\":0.05,\"avg_logprob\":-0.2}]}";
+            WhisperSttClient.SttResult normal = stt.transcribeWithResult(
+                    "AUDIO".getBytes(StandardCharsets.UTF_8), "voice.webm", "audio/webm", "생일 케이크"
+            );
+            assertThat(normal.failed()).isFalse();
+            assertThat(normal.text()).isEqualTo("생일 축하해 정말 기뻐");
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test

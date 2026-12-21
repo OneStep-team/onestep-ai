@@ -1306,3 +1306,27 @@ test('stopFeedbackAudio 즉시 Promise 해제, 오디오 전용 트랙 추출(NF
     globalThis.Audio = origAudio;
   }
 });
+
+test('안경 등 약한 눈썹·눈 신호에서도 동그란 입 놀란 표정(SURPRISED)을 인식한다', () => {
+  const oMouth = classifyBlendshapes({
+    jawOpen: 0.42,
+    mouthFunnel: 0.28,
+    eyeWideLeft: 0.10,
+    eyeWideRight: 0.10,
+    browOuterUpLeft: 0.10,
+    browOuterUpRight: 0.10
+  });
+  assert.equal(oMouth.detectedEmotion, 'SURPRISED');
+  assert.ok(oMouth.confidence >= 0.50);
+
+  // 일반 발화(mouthFunnel 낮음)는 계속 NEUTRAL 유지
+  const normalSpeech = classifyBlendshapes({
+    jawOpen: 0.42,
+    mouthFunnel: 0.05,
+    eyeWideLeft: 0.05,
+    eyeWideRight: 0.05,
+    browOuterUpLeft: 0.05,
+    browOuterUpRight: 0.05
+  });
+  assert.equal(normalSpeech.detectedEmotion, 'NEUTRAL');
+});

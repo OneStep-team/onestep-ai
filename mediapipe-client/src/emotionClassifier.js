@@ -164,8 +164,11 @@ export function classifyBlendshapes(rawBlendshapes, neutralBaseline = {}) {
   const upperSurprise = Math.max(surpriseBrow, eyeWideSignal) * 0.65 + avg(surpriseBrow, eyeWideSignal) * 0.35;
   const upperGate = clamp01(upperSurprise / 0.18);
   const wideMouthBonus = Math.max(0, mouthSurprise - 0.55) * 0.50;
+  const oMouthBonus = (jawOpen >= 0.30 && mouthFunnel >= 0.22)
+    ? Math.min(jawOpen, mouthFunnel) * 0.55
+    : 0;
   const surprisedScore = clamp01(
-    (upperSurprise * 0.72 + mouthSurprise * 0.48 * upperGate + wideMouthBonus - browDownSignal * 0.30 - smileSignal * 0.20 - mouthFrownSignal * 0.30) * 1.35
+    (upperSurprise * 0.72 + mouthSurprise * 0.48 * upperGate + wideMouthBonus + oMouthBonus - browDownSignal * 0.30 - smileSignal * 0.20 - mouthFrownSignal * 0.30) * 1.35
   );
 
   const peakActive = Math.max(happyScore, sadScore, angryScore, surprisedScore);

@@ -32,11 +32,16 @@ public class VideoLetterService {
 
     private static final Logger log = LoggerFactory.getLogger(VideoLetterService.class);
     private static final Map<EmotionType, List<String>> EMPATHY_KEYWORDS = Map.of(
-            EmotionType.HAPPY, List.of("축하", "기뻐", "기쁘", "좋겠", "좋아", "잘됐", "멋지", "최고", "행복", "신나", "재밌", "즐거", "맛있", "고마", "반가", "다행", "예쁘", "예뻐"),
-            EmotionType.SAD, List.of("괜찮", "속상", "힘내", "위로", "슬퍼", "슬프", "아쉽", "안아", "같이", "미안", "울지", "도와", "걱정", "아프", "아파", "토닥"),
-            EmotionType.ANGRY, List.of("속상", "차례", "지켜", "먼저", "화났", "화나", "사과", "줄서", "기다리", "안돼", "안되", "그만", "미안", "나빠", "나쁘", "짜증", "싫어", "양보"),
-            EmotionType.SURPRISED, List.of("놀랐", "놀라", "괜찮", "깜짝", "우와", "대박", "신기", "어머", "진짜", "정말", "무서", "조심", "다쳤", "다쳐"),
-            EmotionType.NEUTRAL, List.of("쉬고", "천천히", "기다", "다음", "잠깐", "물", "쉬자", "괜찮", "안녕", "그래", "알겠", "고마", "같이", "하자", "좋아", "잘가", "또봐")
+            EmotionType.HAPPY, List.of("축하", "기뻐", "기쁘", "좋겠", "잘됐", "멋지", "행복", "신나", "재밌", "즐거", "맛있", "반가", "다행"),
+            EmotionType.SAD, List.of("속상", "힘내", "위로", "슬퍼", "슬프", "아쉽", "안아", "울지", "도와줄", "도와주", "걱정", "토닥"),
+            EmotionType.ANGRY, List.of("속상", "차례", "새치기", "화났", "화나", "사과해", "사과하", "줄서", "기다려", "양보"),
+            EmotionType.SURPRISED, List.of("놀랐", "놀라", "깜짝", "신기", "다쳤", "다치", "조심해", "조심하"),
+            EmotionType.NEUTRAL, List.of("천천히", "잠깐쉬", "쉬었다", "쉬자", "기다릴", "기다려", "다음에같이", "물마시")
+    );
+    private static final List<String> NEGATION_OR_REFUSAL_SPACED = List.of("안 ", "못 ");
+    private static final List<String> NEGATION_OR_REFUSAL_COMPACT = List.of(
+            "싫어", "싫다", "별로", "모르겠", "몰라", "안해", "안할", "안돼", "안되",
+            "그만할", "재미없", "재밌지않", "기쁘지않", "좋지않"
     );
 
     private final GmsAiProperties properties;
@@ -549,15 +554,21 @@ public class VideoLetterService {
         if (speechText == null || speechText.isBlank()) {
             return Optional.of(false);
         }
-        String compact = speechText.toLowerCase(Locale.ROOT).replaceAll("[^\\p{IsHangul}\\p{IsAlphabetic}\\p{IsDigit}]", "");
+        String normalizedSpaced = speechText.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+        String compact = normalizedSpaced.replaceAll("[^\\p{IsHangul}\\p{IsAlphabetic}\\p{IsDigit}]", "");
         if (compact.length() < 2) {
             return Optional.of(false);
         }
 
-        List<String> keywords = EMPATHY_KEYWORDS.getOrDefault(targetEmotion, List.of());
-        for (String kw : keywords) {
-            if (compact.contains(kw)) {
-                return Optional.of(true);
+        boolean hasNegationOrRefusal = NEGATION_OR_REFUSAL_SPACED.stream().anyMatch(normalizedSpaced::contains)
+                || NEGATION_OR_REFUSAL_COMPACT.stream().anyMatch(compact::contains);
+
+        if (!hasNegationOrRefusal) {
+            List<String> keywords = EMPATHY_KEYWORDS.getOrDefault(targetEmotion, List.of());
+            for (String kw : keywords) {
+                if (compact.contains(kw)) {
+                    return Optional.of(true);
+                }
             }
         }
         if (isGuided && modelSpeech != null && !modelSpeech.isBlank()) {
@@ -603,7 +614,7 @@ public class VideoLetterService {
             boolean revealModelAnswer
     ) {
         if (expressionOk && speechOk) {
-            return scenario.successText();
+            return buildImmediateSuccessReaction(scenario.targetEmotion());
         }
         if (!expressionOk && speechOk) {
             return "말은 정말 다정하게 잘해 줬어! " + cue.koreanHint();
@@ -615,6 +626,19 @@ public class VideoLetterService {
             return "표정은 정말 멋지게 잘 지었어! " + speechGuide;
         }
         return cue.koreanHint() + " 그리고 " + speechGuide;
+    }
+
+    private static String buildImmediateSuccessReaction(EmotionType emotion) {
+        if (emotion == null) {
+            return "네 마음이 잘 전해졌어!";
+        }
+        return switch (emotion) {
+            case HAPPY -> "환한 미소로 기쁜 마음을 정말 잘 전해 줬어!";
+            case SAD -> "따뜻한 표정과 다정한 말에 큰 힘이 났어!";
+            case ANGRY -> "내 속상한 마음을 꼭 짚어 줘서 속이 후련해졌어!";
+            case SURPRISED -> "깜짝 놀란 표정도 다정한 말도 정말 딱 맞았어!";
+            case NEUTRAL -> "차분한 표정으로 내 이야기를 잘 받아 줬어!";
+        };
     }
 
     private static Double clampConfidence(Double value) {
