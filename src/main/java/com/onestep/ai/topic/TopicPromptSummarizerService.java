@@ -48,11 +48,11 @@ public class TopicPromptSummarizerService {
                 비난 표현("틀렸어", "오답이다" 등)과 폭력·위험 묘사는 절대 포함하지 마세요.
                 - title: 25자 이내 자연스러운 상황 제목 (제외 목록과 겹치지 않게)
                 - npcEmotion: HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL 중 하나
-                - situation: 어떤 일이 있었고 왜 그런 감정을 느끼는지 2~3문장(최대 300자)
+                - situation: 어떤 일이 있었고 왜 그런 감정을 느끼는지 구체적이고 공감 가는 일상 에피소드 2~3문장(최대 300자). 아동 표현단계(comm_level)/난이도 1은 단순·명확한 사건, 2는 일상 속 또래 에피소드, 3은 앞뒤 맥락과 마음이 담긴 상황으로 구성하세요.
                 - targetSkill: 보호자 선호 기술이 주어지면 유지하고, 없으면 적절한 기술명(예: 감정 알아차리기, 위로하기, 사과하기, 부탁·거절하기, 차례 지키기, 감정 공감)
                 - difficulty: 1~3 정수 (보호자 선호 난이도가 주어지면 유지)
-                - firstTurnPreview.npcLine: 1턴에서 NPC 친구가 아동에게 건네는 짧은 자연스러운 대사(1~2문장)
-                - firstTurnPreview.choices: 정확히 3개 (권장 반응 1개 recommended=true, 아쉬운 반응 1개 recommended=false, 마지막 "잘 모르겠어" recommended=false)
+                - firstTurnPreview.npcLine: 1턴에서 NPC 친구가 아동에게 말 거는 자연스러운 또래 반말 구어체(2~3문장, 단어를 딱딱 끊지 않는 온전한 문장)
+                - firstTurnPreview.choices: 정확히 3개 (아동 표현단계에 맞는 자연스러운 또래 반말 문구, 권장 반응 1개 recommended=true, 아쉬운 반응 1개 recommended=false, 마지막 "잘 모르겠어" recommended=false)
                 - coachingTip: 보호자를 위한 차분하고 실용적인 1문장 지도 팁
 
                 JSON 형식:

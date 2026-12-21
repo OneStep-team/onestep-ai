@@ -29,7 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class DialogueDraftValidator {
 
     private static final Logger log = LoggerFactory.getLogger(DialogueDraftValidator.class);
-    public static final int MAX_NPC_SENTENCES = 2;
+    public static final int MAX_NPC_SENTENCES = 4;
 
     private final ChildSafeJsonOutputGuardrail outputGuardrail;
     private final JsonMapper jsonMapper;
@@ -145,9 +145,10 @@ public class DialogueDraftValidator {
             TurnRole expectedRole = TurnRole.values()[i];
 
             String npcLine = turnNode.path("npcLine").asString("").trim();
-            if (npcLine.isEmpty() || npcLine.length() > maxLineLen || countSentences(npcLine) > MAX_NPC_SENTENCES) {
-                log.warn("[DialogueValidator] turn {} npcLine 길이/문장수 위반(len={}, max={}, sentences={})",
-                        expectedTurnNo, npcLine.length(), maxLineLen, countSentences(npcLine));
+            int maxSentences = maxSentencesForLevel(commLevel);
+            if (npcLine.isEmpty() || npcLine.length() > maxLineLen || countSentences(npcLine) > maxSentences) {
+                log.warn("[DialogueValidator] turn {} npcLine 길이/문장수 위반(len={}, max={}, sentences={}, maxSentences={})",
+                        expectedTurnNo, npcLine.length(), maxLineLen, countSentences(npcLine), maxSentences);
                 return Optional.empty();
             }
 
@@ -192,12 +193,13 @@ public class DialogueDraftValidator {
             int commLevel,
             int maxLineLen
     ) {
+        int maxSentences = maxSentencesForLevel(commLevel);
         String closingLine = root.path("closingLine").asString("").trim();
         if (closingLine.isEmpty()
                 || closingLine.length() > maxLineLen
-                || countSentences(closingLine) > MAX_NPC_SENTENCES) {
-            log.warn("[DialogueValidator] compact closingLine 길이/문장수 위반(len={}, max={})",
-                    closingLine.length(), maxLineLen);
+                || countSentences(closingLine) > maxSentences) {
+            log.warn("[DialogueValidator] compact closingLine 길이/문장수 위반(len={}, max={}, sentences={}, maxSentences={})",
+                    closingLine.length(), maxLineLen, countSentences(closingLine), maxSentences);
             return Optional.empty();
         }
 
@@ -215,9 +217,10 @@ public class DialogueDraftValidator {
             String hint = t.path("hint").asString("").trim();
             if (line.isEmpty()
                     || line.length() > maxLineLen
-                    || countSentences(line) > MAX_NPC_SENTENCES
+                    || countSentences(line) > maxSentences
                     || hint.isEmpty()) {
-                log.warn("[DialogueValidator] compact turn {} line/hint 위반(len={})", turnNo, line.length());
+                log.warn("[DialogueValidator] compact turn {} line/hint 위반(len={}, max={}, sentences={}, maxSentences={})",
+                        turnNo, line.length(), maxLineLen, countSentences(line), maxSentences);
                 return Optional.empty();
             }
 
@@ -386,19 +389,23 @@ public class DialogueDraftValidator {
         return List.copyOf(choices);
     }
 
+    public static int maxSentencesForLevel(int commLevel) {
+        return commLevel == 1 ? 3 : 4;
+    }
+
     public static int maxLineLengthForLevel(int commLevel) {
         return switch (commLevel) {
-            case 1 -> 55;
-            case 3 -> 100;
-            default -> 75;
+            case 1 -> 110;
+            case 3 -> 190;
+            default -> 145;
         };
     }
 
     public static int maxChoiceWordsForLevel(int commLevel) {
         return switch (commLevel) {
-            case 1 -> 4;
-            case 3 -> 10;
-            default -> 7;
+            case 1 -> 6;
+            case 3 -> 12;
+            default -> 8;
         };
     }
 
@@ -406,7 +413,7 @@ public class DialogueDraftValidator {
         if (text == null || text.isBlank()) {
             return 0;
         }
-        String[] segments = text.trim().split("[.!?]+");
+        String[] segments = text.trim().split("[.!?…]+");
         int count = 0;
         for (String segment : segments) {
             if (!segment.isBlank()) {
