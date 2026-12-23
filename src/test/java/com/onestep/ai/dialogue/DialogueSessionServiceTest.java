@@ -175,8 +175,8 @@ class DialogueSessionServiceTest {
     @Test
     void discardsOversizedAsyncRefinedLineBeyondCommLevelLimit() throws Exception {
         ChatModel oversizedRefiner = mock(ChatModel.class);
-        String over55 = "아".repeat(70);
-        when(oversizedRefiner.chat(anyString())).thenReturn("{\"npcLine\":\"" + over55 + "\"}");
+        String over110 = "아".repeat(130);
+        when(oversizedRefiner.chat(anyString())).thenReturn("{\"npcLine\":\"" + over110 + "\"}");
         when(oversizedRefiner.chat(any(ChatMessage[].class)))
                 .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("""
                         {
@@ -424,7 +424,8 @@ class DialogueSessionServiceTest {
                 new TopicRecommendationEngine.GeneratedTopicSeed(EmotionType.SAD, "위로하기", 2),
                 List.of(), profile, "가이드"
         );
-        assertThat(sys).contains("반말").contains("존댓말").contains("거울").contains("영상편지").contains("정답 단어");
+        assertThat(sys).contains("반말").contains("존댓말").contains("거울").contains("영상편지").contains("정답 단어")
+                .contains("전보문체").contains("level=1").contains("level=2").contains("level=3");
         assertThat(usr).contains("하늘아");
         assertThat(EmotionType.HAPPY.koreanModifier()).isEqualTo("기쁜");
         assertThat(EmotionType.SAD.koreanModifier()).isEqualTo("슬픈");

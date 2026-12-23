@@ -249,7 +249,8 @@ public class DialogueSessionService {
         if (firstLine == null || firstLine.isBlank()) {
             return title;
         }
-        String compactLine = firstLine.length() > 40 ? firstLine.substring(0, 40) + "..." : firstLine;
+        String singleLine = firstLine.replace('\n', ' ').replaceAll("\\s+", " ").trim();
+        String compactLine = singleLine.length() > 40 ? singleLine.substring(0, 40) + "..." : singleLine;
         return title + " - " + compactLine;
     }
 
@@ -642,9 +643,10 @@ public class DialogueSessionService {
                 }
 
                 int maxLineLength = DialogueDraftValidator.maxLineLengthForLevel(cached.commLevel());
+                int maxSentences = DialogueDraftValidator.maxSentencesForLevel(cached.commLevel());
                 if (!refinedLine.isEmpty()
                         && refinedLine.length() <= maxLineLength
-                        && DialogueDraftValidator.countSentences(refinedLine) <= DialogueDraftValidator.MAX_NPC_SENTENCES) {
+                        && DialogueDraftValidator.countSentences(refinedLine) <= maxSentences) {
                     DialogueTurn updatedTurn = new DialogueTurn(
                             baseNextTurn.turnNo(),
                             baseNextTurn.turnRole(),
@@ -681,69 +683,98 @@ public class DialogueSessionService {
             ChildProfileContext profile
     ) {
         EmotionType emotion = topic.npcEmotion();
+        int level = Math.clamp(profile.commLevel(), 1, 3);
+        String vocative = KoreanParticles.vocative(profile.nickname());
         String emotionWord = emotion.koreanAdjective();
         String emotionModifier = emotion.koreanModifier();
         String emotionState = switch (emotion) {
-            case HAPPY -> "기뻐";
-            case SAD -> "속상하고 슬퍼";
-            case ANGRY -> "화가 났어";
+            case HAPPY -> "정말 기쁘고 신나";
+            case SAD -> "조금 속상하고 슬퍼";
+            case ANGRY -> "속상해서 화가 났어";
             case SURPRISED -> "깜짝 놀랐어";
-            case NEUTRAL -> "차분해";
+            case NEUTRAL -> "차분하고 편안해";
         };
         String oppositeWord = emotion == EmotionType.HAPPY ? "슬퍼 보여" : "기뻐 보여";
         String oppositeEmoji = emotion == EmotionType.HAPPY ? "😢" : "😄";
         String correctEmoji = emotionEmoji(emotion);
 
-        String turn1Line = profile.commLevel() == 1
-                ? "나 지금 얼굴이 어때 보여?"
-                : KoreanParticles.vocative(profile.nickname()) + ", 나 지금 기분이 어때 보여?";
-        String turn1ChoiceCorrect = profile.commLevel() == 1 ? emotionWord : emotionWord + " 보여";
-        String turn1Hint = "내 표정을 잘 봐! 나 지금 " + emotionState + "!";
+        String turn1Line = switch (level) {
+            case 1 -> vocative + ", 나 여기 봐!\n지금 내 얼굴이 어때 보여?";
+            case 3 -> vocative + ", 마침 잘 왔어! 아까 있었던 일 때문에 지금 기분이 확 바뀌었거든.\n내 표정이랑 눈빛을 보고 지금 내 기분이 어떨지 맞혀 볼래?";
+            default -> vocative + ", 마침 잘 왔어! 아까 조금 특별한 일이 있었거든.\n지금 내 얼굴이 어때 보여?";
+        };
+        String turn1ChoiceCorrect = switch (level) {
+            case 1 -> emotionWord + " 보여";
+            case 3 -> "지금 정말 " + emotionWord + " 보여";
+            default -> emotionWord + " 보여";
+        };
+        String turn1ChoiceWrong = level == 3
+                ? (emotion == EmotionType.HAPPY ? "뭔가 많이 슬퍼 보여" : "지금 기분이 아주 좋아 보여")
+                : oppositeWord;
+        String turn1Hint = "내 눈이랑 입 모양을 천천히 봐 줘! 나 지금 " + emotionState + "!";
 
         DialogueTurn turn1 = new DialogueTurn(1, TurnRole.EMOTION, turn1Line, turn1Hint, List.of(
                 new DialogueChoice(1, turn1ChoiceCorrect, correctEmoji, true, false, ChoiceType.COOPERATIVE, null,
-                        "맞아! 나 지금 정말 " + emotionState + "!"),
-                new DialogueChoice(2, oppositeWord, oppositeEmoji, false, false, ChoiceType.DISTRACTOR, null,
-                        "조금 다르게 보였구나! 내 표정을 한 번 더 봐줄래?"),
+                        "맞아! 내 표정을 잘 봐 줬구나. 나 지금 " + emotionState + "!"),
+                new DialogueChoice(2, turn1ChoiceWrong, oppositeEmoji, false, false, ChoiceType.DISTRACTOR, null,
+                        "조금 다르게 보였구나! 내 눈이랑 입 모양을 한 번 더 천천히 살펴볼래?"),
                 new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
                         turn1Hint)
         ));
 
-        DialogueTurn turn2 = new DialogueTurn(2, TurnRole.SITUATION,
-                topic.title() + " 일로 이런 기분이 들었는데 왜 그럴까?",
-                "'" + topic.title() + "' 이야기를 떠올려 봐!",
-                List.of(
-                        new DialogueChoice(1, topic.title() + " 때문이야", "✨", true, false, ChoiceType.COOPERATIVE, null,
-                                "응! 그래서 이런 기분이 들었어."),
-                        new DialogueChoice(2, "잠이 와서 그래", "😴", false, false, ChoiceType.DISTRACTOR, null,
-                                "졸린 건 아니야~ 방금 내가 한 말을 떠올려 볼까?"),
-                        new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
-                                "'" + topic.title() + "' 이야기를 떠올려 봐!")
-                )
-        );
+        String turn2Line = switch (level) {
+            case 1 -> "맞아, 나 지금 " + emotionState + ".\n'" + topic.title() + "' 일이 있었거든. 내가 왜 이런 기분일까?";
+            case 3 -> "맞아, 정말 잘 알아봐 줬어! 사실 오늘 '" + topic.title() + "' 일이 있어서 마음이 그랬거든.\n네가 생각하기에 내가 왜 이런 기분이 들었을 것 같아?";
+            default -> "맞아, 잘 봐 줬네! 오늘 '" + topic.title() + "' 일이 있었거든.\n내가 왜 이런 기분이 들었을까?";
+        };
+        String turn2Ok = switch (level) {
+            case 1 -> topic.title() + " 일 때문이야";
+            case 3 -> "오늘 " + topic.title() + " 일이 있었기 때문이야";
+            default -> topic.title() + " 일이 있어서";
+        };
+        String turn2No = level == 3 ? "아침에 늦게 일어나서 잠이 오기 때문이야" : "잠이 와서 그래";
+        String turn2Hint = "방금 내가 들려준 '" + topic.title() + "' 이야기를 한 번 더 떠올려 볼까?";
+
+        DialogueTurn turn2 = new DialogueTurn(2, TurnRole.SITUATION, turn2Line, turn2Hint, List.of(
+                new DialogueChoice(1, turn2Ok, "✨", true, false, ChoiceType.COOPERATIVE, null,
+                        "응, 맞아! 그래서 오늘 이런 기분이 들었어."),
+                new DialogueChoice(2, turn2No, "😴", false, false, ChoiceType.DISTRACTOR, null,
+                        "졸려서 그런 건 아니야! 방금 내가 어떤 일이 있었다고 했는지 다시 떠올려 볼래?"),
+                new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
+                        turn2Hint)
+        ));
 
         String reactionText = switch (emotion) {
-            case HAPPY -> "정말 좋겠다, 축하해!";
-            case SAD -> "많이 속상했겠다, 괜찮아.";
-            case ANGRY -> "그래서 정말 속상했겠다.";
-            case SURPRISED -> "깜짝 놀랐구나, 괜찮아?";
-            case NEUTRAL -> "잠깐 쉬면서 천천히 하자.";
+            case HAPPY -> level == 3 ? "정말 잘됐다, 나까지 기분이 좋아지는 걸!" : "정말 좋겠다, 축하해!";
+            case SAD -> level == 3 ? "많이 속상했겠다, 내가 옆에 있어 줄게." : "많이 속상했겠다, 괜찮아.";
+            case ANGRY -> level == 3 ? "그런 일이 있었다니 진짜 속상할 만해." : "그런 일이면 속상했겠다.";
+            case SURPRISED -> level == 3 ? "우와, 정말 깜짝 놀랐겠다! 지금은 괜찮아?" : "깜짝 놀랐구나, 괜찮아?";
+            case NEUTRAL -> level == 3 ? "그럼 잠깐 쉬면서 천천히 같이 해 보자." : "잠깐 쉬면서 천천히 하자.";
         };
-        DialogueTurn turn3 = new DialogueTurn(3, TurnRole.REACTION,
-                "이럴 때 친구인 " + npcName + "에게 어떤 말을 해줄래?",
-                "따뜻한 공감 말을 골라 보면 좋아!",
-                List.of(
-                        new DialogueChoice(1, reactionText, "💛", true, false, ChoiceType.COOPERATIVE, null,
-                                "고마워! 네 말을 들으니 마음이 따뜻해졌어!"),
-                        new DialogueChoice(2, "아무 말도 안 할래", "😶", false, false, ChoiceType.DISTRACTOR, null,
-                                "조금 어색했구나. 친구 마음을 헤아리는 말을 골라보자!"),
-                        new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
-                                "따뜻한 공감 말을 골라 보면 좋아!")
-                )
-        );
+        String turn3Line = switch (level) {
+            case 1 -> "내 이야기를 잘 들어 줘서 고마워!\n이런 나한테 어떤 말을 해 줄래?";
+            case 3 -> "내 마음을 이해해 줘서 고마워. 이럴 때 친구인 " + npcName + "에게 네가 건네고 싶은 말을 골라 줄래?";
+            default -> "그래서 지금 기분이 이래. 친구인 " + npcName + "에게 뭐라고 말해 줄래?";
+        };
+        String turn3No = level == 3 ? "나는 관심이 없어서 그냥 집에 가 볼래" : "아무 말도 안 할래";
+        String turn3Hint = "친구의 마음을 따뜻하게 안아 주는 공감 말을 골라 보면 좋아!";
 
+        DialogueTurn turn3 = new DialogueTurn(3, TurnRole.REACTION, turn3Line, turn3Hint, List.of(
+                new DialogueChoice(1, reactionText, "💛", true, false, ChoiceType.COOPERATIVE, null,
+                        "고마워! 네가 그렇게 말해 주니까 마음이 훨씬 따뜻해졌어!"),
+                new DialogueChoice(2, turn3No, "😶", false, false, ChoiceType.DISTRACTOR, null,
+                        "그럼 조금 서운할 것 같아. 친구의 기분에 어울리는 말을 다시 골라 볼래?"),
+                new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
+                        turn3Hint)
+        ));
+
+        String closingLine = switch (level) {
+            case 1 -> "같이 이야기해 줘서 고마워!\n이제 영상편지로 인사해 볼까?";
+            case 3 -> "오늘 내 이야기를 끝까지 들어 주고 따뜻하게 말해 줘서 고마워!\n이제 영상편지로 얼굴을 보면서 방금 연습한 말을 같이 전해 볼까?";
+            default -> "이야기 들어 줘서 정말 고마워!\n이제 영상편지로 얼굴 보면서 같이 말해 볼까?";
+        };
         DialogueTurn turn4 = new DialogueTurn(4, TurnRole.CLOSING,
-                "이제 화면에서 얼굴을 보면서 같이 연습해 볼까?",
+                closingLine,
                 null,
                 List.of(
                         new DialogueChoice(1, "영상편지 보내기", "📹", null, false, ChoiceType.COOPERATIVE,

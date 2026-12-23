@@ -92,7 +92,7 @@ final class TurnContentRules {
     }
 
     /**
-     * 다시 다듬은 대사가 질문과 사실을 지켰는지 본다. 질문(마지막 문장)은 그대로여야 하고, 앞 문장의 낱말이 절반 이상 남아 있어야 한다.
+     * 다시 다듬은 대사가 질문과 사실을 지켰는지 본다. 질문(마지막 문장)은 그대로여야 하고, 앞 문장들의 낱말이 절반 이상 남아 있어야 한다.
      */
     static boolean keepsMeaning(String original, String refined) {
         List<String> before = sentences(original);
@@ -103,7 +103,7 @@ final class TurnContentRules {
         if (before.size() == 1) {
             return true;
         }
-        List<String> stems = Arrays.stream(before.getFirst().split("\\s+"))
+        List<String> stems = Arrays.stream(String.join(" ", before.subList(0, before.size() - 1)).split("\\s+"))
                 .map(TurnContentRules::compact)
                 .filter(word -> word.length() >= 2)
                 .map(word -> word.substring(0, 2))

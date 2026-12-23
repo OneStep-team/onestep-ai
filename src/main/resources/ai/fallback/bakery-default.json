@@ -5,7 +5,7 @@
     {
       "turnNo": 1,
       "turnRole": "EMOTION",
-      "npcLine": "나 오늘 기분 좋은 일이 있는데 내 기분이 어때 보여?",
+      "npcLine": "안녕, 여기까지 와 줘서 고마워! 오늘 가족들이랑 기다리던 특별한 날이라 마음이 두근거리거든.\n내 표정이 어때 보여?",
       "hint": "내 입이 활짝 웃고 있어! 기뻐 보인다고 골라 봐.",
       "choices": [
         {
@@ -15,7 +15,7 @@
           "isCorrect": true,
           "isUnknown": false,
           "choiceType": "COOPERATIVE",
-          "npcReaction": "맞아! 나 오늘 하루 종일 기분이 너무 좋아!"
+          "npcReaction": "맞아! 오늘 아침부터 하루 종일 기분이 정말 좋아!"
         },
         {
           "index": 2,
@@ -24,7 +24,7 @@
           "isCorrect": false,
           "isUnknown": false,
           "choiceType": "DISTRACTOR",
-          "npcReaction": "나 화난 거 아니야~ 내 표정이 어떤지 눈이랑 입을 다시 한번 살펴볼래?"
+          "npcReaction": "나 화난 거 아니야! 내 표정이 어떤지 눈이랑 입을 다시 한번 살펴볼래?"
         },
         {
           "index": 3,
@@ -40,26 +40,26 @@
     {
       "turnNo": 2,
       "turnRole": "SITUATION",
-      "npcLine": "오늘 내 생일이라 케이크를 사러 왔는데 내가 왜 기쁠까?",
+      "npcLine": "맞아, 나 지금 정말 기뻐! 사실 오늘이 내 생일이라서 딸기 케이크를 고르러 왔거든.\n내가 왜 이렇게 기분 좋을까?",
       "hint": "케이크를 사는 특별한 날이야! '생일'이 들어간 말을 골라볼까?",
       "choices": [
         {
           "index": 1,
-          "text": "생일이라서",
+          "text": "오늘이 생일이라서",
           "emoji": "🎂",
           "isCorrect": true,
           "isUnknown": false,
           "choiceType": "COOPERATIVE",
-          "npcReaction": "응! 오늘 내 생일이라서 맛있는 케이크를 고르러 왔어!"
+          "npcReaction": "응, 맞아! 오늘 내 생일이라서 맛있는 케이크를 고르러 왔어!"
         },
         {
           "index": 2,
-          "text": "배고파서",
+          "text": "그냥 배가 고파서",
           "emoji": "🥐",
           "isCorrect": false,
           "isUnknown": false,
           "choiceType": "DISTRACTOR",
-          "npcReaction": "나 배고픈 거 아니야~ 오늘 무슨 날이라서 케이크를 산다고 했지?"
+          "npcReaction": "배고픈 건 아니야! 오늘 무슨 날이라서 케이크를 산다고 했는지 떠올려 볼래?"
         },
         {
           "index": 3,
@@ -75,12 +75,12 @@
     {
       "turnNo": 3,
       "turnRole": "REACTION",
-      "npcLine": "생일이라서 기쁜 나에게 어떤 말을 해줄 수 있어?",
-      "hint": "생일인 친구한테는 '축하해'라고 말해주면 정말 기뻐할 거야!",
+      "npcLine": "가족들이랑 촛불 불 생각을 하니까 벌써 너무 설렌다!\n생일을 맞은 나한테 어떤 말을 해 줄래?",
+      "hint": "생일인 친구한테는 '생일 축하해'라고 말해주면 정말 기뻐할 거야!",
       "choices": [
         {
           "index": 1,
-          "text": "생일 축하해!",
+          "text": "생일 정말 축하해!",
           "emoji": "🎉",
           "isCorrect": true,
           "isUnknown": false,
@@ -89,12 +89,12 @@
         },
         {
           "index": 2,
-          "text": "나도 빵 살래",
+          "text": "나도 빵 하나 살래",
           "emoji": "🍞",
           "isCorrect": false,
           "isUnknown": false,
           "choiceType": "DISTRACTOR",
-          "npcReaction": "응, 빵도 같이 고르자! 그전에 생일인 나한테 건네줄 인사말을 골라볼까?"
+          "npcReaction": "응, 빵도 같이 고르자! 그전에 생일인 나한테 건네줄 인사말을 골라 볼까?"
         },
         {
           "index": 3,
@@ -110,7 +110,7 @@
     {
       "turnNo": 4,
       "turnRole": "CLOSING",
-      "npcLine": "이제 화면에서 얼굴을 보면서 같이 연습해 볼까?",
+      "npcLine": "따뜻하게 축하해 줘서 정말 고마워!\n이제 영상편지로 얼굴 보면서 같이 인사해 볼까?",
       "hint": null,
       "choices": [
         {
