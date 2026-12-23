@@ -17,6 +17,7 @@ import com.onestep.ai.videoletter.VideoLetterEvaluateResponse;
 import com.onestep.ai.videoletter.VideoLetterSessionTracker;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatus;
@@ -29,6 +30,9 @@ import org.springframework.web.client.RestClient;
         properties = "ai.gms.mock-enabled=true"
 )
 class ReportControllerTest {
+
+    @Autowired
+    private VideoLetterSessionTracker sessionTracker;
 
     @LocalServerPort
     private int port;
@@ -110,10 +114,7 @@ class ReportControllerTest {
                 .toBodilessEntity();
         assertThat(cleared.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
 
-        VideoLetterSessionTracker.SessionAttemptSummary emptyAfter = client.get()
-                .uri("/api/ai/video-letter/sessions/" + sessionId + "/summary")
-                .retrieve()
-                .body(VideoLetterSessionTracker.SessionAttemptSummary.class);
+        VideoLetterSessionTracker.SessionAttemptSummary emptyAfter = sessionTracker.getSummary(sessionId);
         assertThat(emptyAfter).isNotNull();
         assertThat(emptyAfter.attemptLogs()).isEmpty();
     }

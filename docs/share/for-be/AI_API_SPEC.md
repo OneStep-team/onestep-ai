@@ -45,7 +45,6 @@
 | **10** | `GET /api/ai/video-letter/coaching-pack` | `200` | 앱/세션 시작 시 1회 선로딩 | 선택 `?npcName=` (민수·지유 각자 보이스, 얼굴 위치 안내는 항상 안내 보이스, 생략 시 전부 안내 보이스) | 표정 코칭 6종+칭찬 2종 MP3 캐싱해 FE 오답/실시간 코칭 시 `0ms` 재생 |
 | **11** | `POST /api/ai/video-letter/evaluate` | `200` | 영상편지 판정(텍스트·Base64 / 예외 발생) | MediaPipe 표정/눈맞춤 수치·예외(`NO_FACE`/`NO_RESPONSE`)·발화/오디오 전달 | 판정·`feedbackAudios[]`·모범 답안 FE 반영 + `video_letter_attempts` 저장 |
 | **12** | `POST /api/ai/video-letter/evaluate-audio` | `200` | 영상편지 핸즈프리 발화 종료 시 | `metadata`(수치 JSON) + `audio`(WebM 파일) 전달해 `whisper-1` STT + 통합 판정 | STT 텍스트·판정·`feedbackAudios[]`·누적 오답 받아 `video_letter_attempts` 저장 |
-| **13** | `GET /api/ai/video-letter/sessions/{sessionId}/summary` | `200` | 영상편지 종료 직후 / 리포트 전 | `sessionId`로 누적 오답·시도 로그 조회 | 총 오답 횟수·시도 이력 확인 및 `15번 /reports/generate` 연계 |
 | **14** | `DELETE /api/ai/video-letter/sessions/{sessionId}/cache` | `204` | 리포트 생성 완료 후 | `sessionId`로 시나리오 음성 캐시·추적 이력 정리 | 반환 본문 없음(세션 종료 메모리 정리 완료) |
 | **15** | `POST /api/ai/reports/generate` | `200` | 세션 `DONE` 시 BE `@Async` | DB 집계(`chatTurns`, `videoLetterAttempts`, `alerts`), RAG, 이전 추이 전달 | `summary`·`homeMission`·`detail(JSON)`을 `guardian_reports` 저장 + `child_learning_profiles` `UPSERT` *(차트는 7~9번 SQL 집계)* |
 
@@ -129,7 +128,7 @@
 - **왜 던지나 (Request 목적)**: 아동 수준(`commLevel`)·관심사·날씨·선정 주제(또는 후보 목록)·`rag_documents` 2~3건·`places.default_content`를 한 번에 넘겨 맞춤 4턴 초안과 장애 시 Fallback 소스 확보
 - **받아서 어디에 쓰나 (Response 활용)**: AI가 4턴을 캐싱해 두고 내려주는 **`firstTurn`(1턴)**만 `chat_turns`에 저장 후 FE 표시(단 `isCorrect` 제거), `recommendedTimings`로 FE 전환 대기시간 설정
 - **Request**: `sessionId`(`Long`, 선택·미전달 시 자동채번), `placeCode`(`PlaceCode`, 기본 `PLAYGROUND`), `npcName`(`String`), `npcPersonality`(`String`), `generateTopic`(`boolean`, `true` 시 1회 LLM 호출로 주제 `selectedTopicId=null`+4턴 동시 생성 및 직전 감정·목표기술 연속 제외), `recentTopics`(`List<RecentTopicSummary>`, 최대 10건), `topic`(`TopicCandidate|null`), `candidateTopics`(`List<TopicCandidate>`), `childProfile`(`ChildProfileContext`, `emotionStats` 포함), `ragDocuments`(`List<RagDocumentInput>`, 생략 시 내장 12건), `dbDefaultContentJson`(`String|null`)
-- **Response (`200`)**: `sessionId`(`Long`), `selectedTopicId`(`Long|null`), `topicTitle`(`String`), `topicSituation`(`String`), `topicEmotion`(`EmotionType`), `targetSkill`(`String`), `firstTurn`(`DialogueTurn`), `isFallback`(`boolean`), `elapsedMs`(`long`), `ragDocsUsed`(`int`), `recommendedTimings`(`ChildLevelTimings`), `episodeSummary`(`String`)
+- **Response (`200`)**: `sessionId`(`Long`), `selectedTopicId`(`Long|null`), `topicTitle`(`String`), `topicSituation`(`String`), `topicEmotion`(`EmotionType`), `targetSkill`(`String`), `firstTurn`(`DialogueTurn`), `isFallback`(`boolean`), `elapsedMs`(`long`), `ragDocsUsed`(`int`), `recommendedTimings`(`ChildLevelTimings`), `episodeSummary`(`String`), `backupTurns`(`List<DialogueTurn>`, 2~4턴 예비 대사 — AI 서버에 닿지 않을 때 BE가 이어 가는 데 사용)
 ```json
 {
   "sessionId": 101,
@@ -297,12 +296,6 @@
   "elapsedMs": 1740
 }
 ```
-
-### 13. `GET /api/ai/video-letter/sessions/{sessionId}/summary`
-- **언제 호출**: 영상편지 종료 직후 또는 7단계 성장 리포트 생성 요청 전 (`sessionId` 기준 누적 확인 시)
-- **왜 던지나 (Request 목적)**: AI 서버 트래커에 누적된 총 오답·표정 오답·발화 오답 횟수와 시도별 상세 로그를 조회하기 위해 `sessionId` 전달
-- **받아서 어디에 쓰나 (Response 활용)**: BE DB 기록과 교차 대조하거나 `15번 /reports/generate` 호출 전 상세 시도 이력 확보
-- **Response (`200`)**: `totalWrongCount`(`int`), `expressionWrongCount`(`int`), `speechWrongCount`(`int`), `attemptLogs`(`List<VideoLetterAttemptRecord>`)
 
 ### 14. `DELETE /api/ai/video-letter/sessions/{sessionId}/cache`
 - **언제 호출**: `15번 /reports/generate` 호출까지 모두 끝난 뒤 세션 메모리 최종 정리 시 (`QUIT` 포함)

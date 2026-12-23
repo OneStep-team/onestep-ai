@@ -729,4 +729,47 @@ class VideoLetterServiceTest {
         assertThat(textOnly.feedbackAudioBase64()).isNull();
         assertThat(textOnly.feedbackAudios()).allSatisfy(clip -> assertThat(clip.audioBase64()).isNull());
     }
+
+    private static VideoLetterEvaluateRequest spokenAttempt(long sessionId, String speech) {
+        return new VideoLetterEvaluateRequest(
+                sessionId, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.85, 80.0, true, ExpressionCue.NONE, null,
+                speech, null, null, null, true
+        );
+    }
+
+    @Test
+    void doesNotRecordAttemptWhenEvaluationFails() {
+        ChatModel evalModel = mock(ChatModel.class);
+        when(evalModel.chat(any(dev.langchain4j.data.message.ChatMessage.class),
+                any(dev.langchain4j.data.message.ChatMessage.class))).thenThrow(new RuntimeException("quota"));
+        TestBundle bundle = createBundle("test-key", false, evalModel, mock(WhisperSttClient.class), mock(TtsClient.class));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> bundle.service().evaluate(spokenAttempt(901L, "케이크에 초가 몇 개야"), null))
+                .isInstanceOf(VideoLetterEvaluationException.class);
+
+        assertThat(bundle.tracker().getSummary(901L).attemptLogs()).isEmpty();
+    }
+
+    @Test
+    void returnsTextOnlyWhenVoiceIsSlowerThanResponseBudget() {
+        TtsClient slowTts = mock(TtsClient.class);
+        when(slowTts.voiceKeyFor(any())).thenReturn("default");
+        when(slowTts.synthesizeFriendlyFeedback(anyString(), any(), any())).thenAnswer(ignored -> {
+            Thread.sleep(5_000);
+            return Optional.of(new byte[]{1});
+        });
+        TestBundle bundle = createBundle(true, mock(ChatModel.class), mock(WhisperSttClient.class), slowTts);
+        bundle.service().responseBudget = java.time.Duration.ofMillis(200);
+
+        long start = System.nanoTime();
+        VideoLetterEvaluateResponse response = bundle.service().evaluate(spokenAttempt(902L, "정말 축하해"), null);
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(java.time.Duration.ofSeconds(3));
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.feedbackAudioBase64()).isNull();
+        assertThat(response.feedbackAudios()).isNotEmpty().allSatisfy(clip -> assertThat(clip.text()).isNotBlank());
+    }
 }

@@ -29,7 +29,6 @@ import tools.jackson.databind.json.JsonMapper;
 public class DialogueDraftValidator {
 
     private static final Logger log = LoggerFactory.getLogger(DialogueDraftValidator.class);
-    public static final int MAX_NPC_SENTENCES = 4;
 
     private final ChildSafeJsonOutputGuardrail outputGuardrail;
     private final JsonMapper jsonMapper;

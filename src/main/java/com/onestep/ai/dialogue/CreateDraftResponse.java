@@ -3,6 +3,7 @@ package com.onestep.ai.dialogue;
 import com.onestep.ai.common.model.ChildLevelTimings;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.fallback.DialogueTurn;
+import java.util.List;
 
 /**
  * 짧은 대화 시작 응답 DTO.
@@ -21,34 +22,8 @@ public record CreateDraftResponse(
         long elapsedMs,
         int ragDocsUsed,
         ChildLevelTimings recommendedTimings,
-        String episodeSummary
+        String episodeSummary,
+        /** 2~4턴 예비 대사. AI 서버에 닿지 않을 때 백엔드가 같은 주제로 이어 가는 데 쓴다. */
+        List<DialogueTurn> backupTurns
 ) {
-    public CreateDraftResponse(
-            Long sessionId,
-            Long selectedTopicId,
-            String topicTitle,
-            EmotionType topicEmotion,
-            String targetSkill,
-            DialogueTurn firstTurn,
-            boolean isFallback,
-            long elapsedMs,
-            int ragDocsUsed,
-            ChildLevelTimings recommendedTimings,
-            String episodeSummary
-    ) {
-        this(
-                sessionId,
-                selectedTopicId,
-                topicTitle,
-                null,
-                topicEmotion,
-                targetSkill,
-                firstTurn,
-                isFallback,
-                elapsedMs,
-                ragDocsUsed,
-                recommendedTimings,
-                episodeSummary
-        );
-    }
 }
