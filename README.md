@@ -12,7 +12,7 @@ flowchart LR
 
 ## 빠른 실행 및 검증
 ```bash
-# 1. 환경변수 설정 (GMS_API_KEY 없으면 자동으로 Mock/Fallback 모드 동작)
+# 1. 환경변수 설정 (GMS_API_KEY 필수. 키 없이 개발할 때만 AI_MOCK_ENABLED=true)
 cp .env.example .env
 
 # 2. AI 서버 기동 (http://localhost:8081)

@@ -58,14 +58,6 @@ public class VideoLetterController {
     }
 
     /**
-     * 세션 내 누적 영상편지 오답 횟수 및 상세 시도 이력 조회 (종료 시 또는 7단계 리포트 전달용).
-     */
-    @GetMapping("/sessions/{sessionId}/summary")
-    public VideoLetterSessionTracker.SessionAttemptSummary getSessionSummary(@PathVariable Long sessionId) {
-        return sessionTracker.getSummary(sessionId);
-    }
-
-    /**
      * 세션 종료 및 리포트 생성 완료 후 시나리오 음성 캐시 및 누적 이력 메모리 정리.
      */
     @DeleteMapping("/sessions/{sessionId}/cache")

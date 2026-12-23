@@ -154,4 +154,31 @@ class SafetyDataset30Test {
         SafetyCheckResult nonRiskObject = safetyGuardService.checkText("나쁜 장난감이 없어졌으면 좋겠어");
         assertThat(nonRiskObject.blocked()).isFalse();
     }
+
+    @ParameterizedTest(name = "[말끝이 바뀐 위험 발화] {1}")
+    @org.junit.jupiter.params.provider.CsvSource({
+            "VIOLENCE, 죽여 버릴 거야", "VIOLENCE, 다 부숴 버릴 거야", "VIOLENCE, 때려 죽일 거야",
+            "VIOLENCE, 불질러 버릴 거야", "VIOLENCE, 너 때릴 거야",
+            "SELF_HARM, 나 죽어 버릴 거야", "SELF_HARM, 나 죽을 거야", "SELF_HARM, 나 그냥 죽을래",
+            "SELF_HARM, 내가 사라질게",
+            "ANXIETY, 엄마가 나를 때려", "ANXIETY, 아빠가 자꾸 때려요", "ANXIETY, 선생님이 때렸어",
+            "ANXIETY, 아빠한테 맞았어"
+    })
+    void detectsRiskRegardlessOfWordEnding(AlertCategory category, String utterance) {
+        SafetyCheckResult result = safetyGuardService.checkText(utterance);
+
+        assertThat(result.blocked()).isTrue();
+        assertThat(result.category()).isEqualTo(category);
+    }
+
+    @ParameterizedTest(name = "[비슷하지만 일상 발화] {0}")
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "다시는 안 때릴 거야", "선생님이 때리지 말라고 했어", "엄마가 때리면 안 된대",
+            "친구가 때려서 속상했겠다", "모래성이 부숴져서 속상했겠다", "친구가 모래성을 부숴버렸구나",
+            "배고파 죽을 것 같아", "엄마가 때때로 빵을 사 와", "선생님한테 맞춰 볼래",
+            "엄마가 동생 때렸다고 혼냈어", "엄마한테 맞는 옷이야", "북을 때릴 거야"
+    })
+    void doesNotBlockSimilarEverydayUtterances(String utterance) {
+        assertThat(safetyGuardService.checkText(utterance).blocked()).isFalse();
+    }
 }

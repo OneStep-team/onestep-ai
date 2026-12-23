@@ -18,6 +18,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
+import java.time.Duration;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -53,6 +58,9 @@ public class VideoLetterService {
     private static final Set<String> GUIDED_STOP_WORDS = Set.of(
             "나도", "내가", "정말", "많이", "잠깐", "같이", "오늘", "우리", "진짜", "너무", "아주", "그냥", "여기", "저기"
     );
+
+    /** 받아쓰기부터 음성까지 한 번의 판정에 쓰는 전체 시간. 테스트에서만 줄인다. */
+    Duration responseBudget = Duration.ofSeconds(25);
 
     private final GmsAiProperties properties;
     private final ChatModel evalModel;
@@ -223,7 +231,6 @@ public class VideoLetterService {
         boolean speechOk;
         String npcReaction;
         String evalTier;
-        boolean isFallback = false;
         long evalElapsedMs = 0L;
 
         boolean revealModelAnswer = req.attemptNo() >= 2;
@@ -242,15 +249,15 @@ public class VideoLetterService {
             AiExecutionResult<VideoLetterResponseParser.ParsedEval> execResult = resilientExecutor.execute(
                     () -> callAndParse(systemPrompt, userPrompt),
                     Objects::nonNull,
-                    () -> new VideoLetterResponseParser.ParsedEval(
-                            false,
-                            buildReactionText(expressionOk, false, scenario, cue, revealModelAnswer)
-                    )
+                    () -> null
             );
+            // 판정을 못 한 것이지 아이가 틀린 것이 아니므로, 시도로 기록하지 않고 다시 말하게 한다.
+            if (execResult.fallback()) {
+                throw new VideoLetterEvaluationException("영상편지 발화 판정 실패: " + execResult.fallbackReason());
+            }
             speechOk = execResult.data().isSpeechOk();
             npcReaction = execResult.data().npcReaction();
-            evalTier = execResult.fallback() ? "FALLBACK" : "LLM";
-            isFallback = execResult.fallback();
+            evalTier = "LLM";
             evalElapsedMs = execResult.elapsedMs();
         }
 
@@ -264,9 +271,9 @@ public class VideoLetterService {
         String modelSpeech = showModelAnswer ? scenario.modelAnswerSpeech() : null;
 
         // 5) 표정 x 음성 4가지 결과별 0ms 캐시 음성 코칭 조립
-        List<FeedbackAudioClip> feedbackAudios = buildFeedbackAudios(
-                req.sessionId(), isSuccess, expressionOk, speechOk, cue, scenario, req.includeTtsAudio(), revealModelAnswer
-        );
+        List<FeedbackAudioClip> feedbackAudios = withinResponseBudget(startNanos, includeTts -> buildFeedbackAudios(
+                req.sessionId(), isSuccess, expressionOk, speechOk, cue, scenario, includeTts, revealModelAnswer
+        ), Boolean.TRUE.equals(req.includeTtsAudio()));
         String primaryAudioBase64 = feedbackAudios.stream()
                 .map(FeedbackAudioClip::audioBase64)
                 .filter(b -> b != null && !b.isBlank())
@@ -284,9 +291,9 @@ public class VideoLetterService {
         VideoLetterSessionTracker.SessionAttemptSummary summary =
                 sessionTracker.recordAttempt(req.sessionId(), attemptRecord);
 
-        log.info("[VideoLetter] 판정 완료: sessionId={}, attemptNo={}, target={}, detected={}, peakConf={}, exprOk={}, speechOk={}, success={}, reason={}, tier={}, fallback={}",
+        log.info("[VideoLetter] 판정 완료: sessionId={}, attemptNo={}, target={}, detected={}, peakConf={}, exprOk={}, speechOk={}, success={}, reason={}, tier={}",
                 req.sessionId(), req.attemptNo(), req.targetEmotion(), req.detectedEmotion(),
-                clampedPeakConfidence, expressionOk, speechOk, isSuccess, failureReason, evalTier, isFallback);
+                clampedPeakConfidence, expressionOk, speechOk, isSuccess, failureReason, evalTier);
 
         return new VideoLetterEvaluateResponse(
                 req.attemptNo(),
@@ -320,9 +327,31 @@ public class VideoLetterService {
                 summary.expressionWrongCount(),
                 summary.speechWrongCount(),
                 summary.attemptLogs(),
-                isFallback,
+                false,
                 Math.max(evalElapsedMs, elapsedMs(startNanos))
         );
+    }
+
+    /** 백엔드 대기 시간(30초) 안에 답하도록, 남은 시간 안에 음성을 못 만들면 글만 보낸다. */
+    private List<FeedbackAudioClip> withinResponseBudget(
+            long startNanos,
+            Function<Boolean, List<FeedbackAudioClip>> build,
+            boolean includeTts
+    ) {
+        if (!includeTts) {
+            return build.apply(false);
+        }
+        long remainingMs = Math.max(0L, responseBudget.toMillis() - elapsedMs(startNanos));
+        CompletableFuture<List<FeedbackAudioClip>> audios =
+                CompletableFuture.supplyAsync(() -> build.apply(true), aiAsyncExecutor);
+        try {
+            return audios.get(remainingMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException ex) {
+            log.warn("[VideoLetter] 음성 준비가 늦거나 실패해 글만 보냄: {}", ex.getClass().getSimpleName());
+        }
+        return build.apply(false);
     }
 
     private List<FeedbackAudioClip> buildFeedbackAudios(

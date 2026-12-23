@@ -101,7 +101,11 @@ public class GmsAiConfig {
             boolean jsonMode,
             int timeoutSeconds
     ) {
-        if (props.mockEnabled() || !props.isApiKeyConfigured()) {
+        if (!props.mockEnabled() && !props.isApiKeyConfigured()) {
+            throw new IllegalStateException(
+                    "GMS_API_KEY 가 없습니다. 키 없이 가짜 응답으로 개발하려면 AI_MOCK_ENABLED=true 로 실행하세요.");
+        }
+        if (props.mockEnabled()) {
             log.info("[AI Init] {} -> MockChatModel 활성화 (mockEnabled={}, apiKeyConfigured={})",
                     beanName, props.mockEnabled(), props.isApiKeyConfigured());
             return new MockChatModel(modelName);

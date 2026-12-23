@@ -237,7 +237,8 @@ public class DialogueSessionService {
                 elapsedMs,
                 ragDocs.size(),
                 ChildLevelTimings.forCommLevel(profile.commLevel()),
-                buildEpisodeSummary(selectedTopic, draft)
+                buildEpisodeSummary(selectedTopic, draft),
+                List.copyOf(draft.turns().subList(1, draft.turns().size()))
         );
     }
 
