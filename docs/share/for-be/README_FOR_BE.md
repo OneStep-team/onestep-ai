@@ -75,7 +75,7 @@ sequenceDiagram
 | **2a. 오답/모름 (`CHAT`)** | 현재 턴, `attemptNo`, `isUnknown`, `responseLatencyMs` | `POST /dialogue/sessions/{id}/refine` | `chat_answers` INSERT (`is_unknown=true` 시 `is_correct=NULL`) |
 | **2b. 정답 (`CHAT`)** | 현재 턴, 선택지, `responseLatencyMs` | `POST /dialogue/sessions/{id}/next-turn` | `chat_answers(true)` + 다음 턴 `chat_turns` INSERT, `isFallback` 보정 |
 | **3. 전환 예고 (`READY`)** | `practice_topics`, `npcs`, `child_profiles` | `QUIT`→`DELETE .../draft` / `VIDEO_LETTER`→`POST .../prepare` + `GET /coaching-pack?npcName=` | `closing_choice`, `status` UPDATE (**`Draft` 선삭제 금지**) |
-| **4. 영상편지 (`CALL`)** | `practice_topics`, `attemptNo`, FE 수치 + WebM | `POST /video-letter/evaluate-audio`(or `/evaluate`), `GET .../summary` | `video_letter_attempts` INSERT(예외 `null`), 위험 시 `guardian_alerts` INSERT |
+| **4. 영상편지 (`CALL`)** | `practice_topics`, `attemptNo`, FE 수치 + WebM | `POST /video-letter/evaluate-audio`(or `/evaluate`) | `video_letter_attempts` INSERT(예외 `null`), 위험 시 `guardian_alerts` INSERT |
 | **5. 리포트 (`DONE`)** | 7~9번 SQL 집계(`video_letter_attempts` 포함 권장 — 재생성 대비), `guardian_alerts`, `rag_documents`, 이전 추이 | `@Async` `POST /reports/generate` → 완료 후 `DELETE .../cache` & `.../draft` | `guardian_reports` `GENERATING`→`DONE`/`FAILED` (`summary`, `home_mission`, `detail`) + `child_learning_profiles` `UPSERT` *(차트는 7~9번 SQL 집계)* |
 
 ---

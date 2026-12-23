@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.ParameterizedTypeReference;
@@ -26,6 +27,9 @@ import org.springframework.web.client.RestClient;
         properties = "ai.gms.mock-enabled=true"
 )
 class VideoLetterControllerTest {
+
+    @Autowired
+    private VideoLetterSessionTracker sessionTracker;
 
     @LocalServerPort
     private int port;
@@ -77,10 +81,7 @@ class VideoLetterControllerTest {
         assertThat(response.speechWrongCount()).isEqualTo(1);
 
         // 4. 누적 시도 이력 요약 조회
-        VideoLetterSessionTracker.SessionAttemptSummary summary = client.get()
-                .uri("/api/ai/video-letter/sessions/" + sessionId + "/summary")
-                .retrieve()
-                .body(VideoLetterSessionTracker.SessionAttemptSummary.class);
+        VideoLetterSessionTracker.SessionAttemptSummary summary = sessionTracker.getSummary(sessionId);
         assertThat(summary).isNotNull();
         assertThat(summary.attemptLogs()).hasSize(1);
         assertThat(summary.speechWrongCount()).isEqualTo(1);

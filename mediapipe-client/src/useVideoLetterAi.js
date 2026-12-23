@@ -4,6 +4,10 @@ import { calibrateNeutralBaseline, isRestingNeutralFrame } from './emotionClassi
 import { createFeedbackAudioPlayer } from './feedbackAudioPlayer.js';
 import { EXCEPTION_TYPES, EXPRESSION_CUES } from './types.js';
 
+/** 평소 얼굴 표본 수. 인사말을 듣는 동안에도 모아 0.5초만 보고 정하지 않는다. */
+const MAX_CALIBRATION_SAMPLES = 90;
+const MIN_CALIBRATION_SAMPLES = 3;
+
 let cachedLandmarker = null;
 let loadingPromise = null;
 
@@ -206,7 +210,6 @@ export function useVideoLetterAi() {
     liveCoachingCooldownMs = 8000,
     liveCoachingMaxPerTurn = 2,
     liveCoachingVolume = 0.45,
-    fallbackToSpeechSynthesis = true,
     onFrame = null,
     onVolume = null,
     onSpeechStarted = null,
@@ -230,7 +233,16 @@ export function useVideoLetterAi() {
     vad = createVoiceActivityDetector({ commLevel });
     const autoCalibrateBaseline = !neutralBaseline || Object.keys(neutralBaseline).length === 0;
     const calibrationSamples = [];
-    let baselineApplied = false;
+    let baselineSampleCount = 0;
+    let childHasSpoken = false;
+    const applyBaseline = () => {
+      if (autoCalibrateBaseline
+        && calibrationSamples.length >= MIN_CALIBRATION_SAMPLES
+        && calibrationSamples.length > baselineSampleCount) {
+        baselineSampleCount = calibrationSamples.length;
+        tracker.setNeutralBaseline(calibrateNeutralBaseline(calibrationSamples));
+      }
+    };
     let sessionStartMs = null;
     currentAudioStream = audioStream;
     audioChunks = [];
@@ -275,12 +287,7 @@ export function useVideoLetterAi() {
       }
 
       if (!analyserNode && turnState === 'CALIBRATING' && nowMs - sessionStartMs >= 500) {
-        if (autoCalibrateBaseline && !baselineApplied) {
-          baselineApplied = true;
-          if (calibrationSamples.length >= 3) {
-            tracker.setNeutralBaseline(calibrateNeutralBaseline(calibrationSamples));
-          }
-        }
+        applyBaseline();
         emitTurnState('LISTENING');
       }
 
@@ -304,12 +311,7 @@ export function useVideoLetterAi() {
 
           const vadResult = vad.pushSample({ timestampMs: nowMs, rms, isNpcSpeaking });
           if (!isNpcSpeaking && vadResult.state === 'LISTENING') {
-            if (autoCalibrateBaseline && !baselineApplied) {
-              baselineApplied = true;
-              if (calibrationSamples.length >= 3) {
-                tracker.setNeutralBaseline(calibrateNeutralBaseline(calibrationSamples));
-              }
-            }
+            applyBaseline();
             emitTurnState('LISTENING');
           }
           if (!isNpcSpeaking && vadResult.state === 'SPEAKING') {
@@ -320,6 +322,7 @@ export function useVideoLetterAi() {
             activeRmsCount++;
           }
           if (vadResult.event === 'SPEECH_STARTED') {
+            childHasSpoken = true;
             tracker.markSpeechStart(nowMs);
             emitTurnState('SPEAKING');
             if (typeof onSpeechStarted === 'function') {
@@ -410,11 +413,11 @@ export function useVideoLetterAi() {
 
         if (
           autoCalibrateBaseline &&
-          !baselineApplied &&
-          turnState === 'CALIBRATING' &&
+          !childHasSpoken &&
+          (turnState === 'CALIBRATING' || (isNpcSpeaking && !isLiveCoachingPlaying && !turnBusy)) &&
           faceDetected &&
           blendshapes &&
-          calibrationSamples.length < 15 &&
+          calibrationSamples.length < MAX_CALIBRATION_SAMPLES &&
           isRestingNeutralFrame(blendshapes)
         ) {
           calibrationSamples.push(blendshapes);
@@ -466,13 +469,12 @@ export function useVideoLetterAi() {
             const cooledDown = (nowMs - lastLiveCoachingSpokenMs) >= liveCoachingCooldownMs;
             if (heldMs >= liveCoachingHoldMs && cooledDown) {
               const clip = audioPlayer.findCoachingClip(activeCue);
-              if (audioPlayer.hasPlayableTtsSource(clip, fallbackToSpeechSynthesis)) {
+              if (audioPlayer.hasPlayableTtsSource(clip)) {
                 liveHintsSpokenInTurn++;
                 lastLiveCoachingSpokenMs = nowMs;
                 liveCoachingPendingCue = null;
                 liveCoachingPendingSinceMs = null;
                 playFeedbackAudioSequence([clip], liveCoachingVolume, {
-                  fallbackToSpeechSynthesis,
                   _liveCoaching: true
                 }).catch(() => {});
               }
@@ -572,7 +574,6 @@ export function useVideoLetterAi() {
    * 재생 동안 VAD를 자동 일시정지(isNpcSpeaking=true)해 NPC 음성을 아동 말로 오인하지 않는다.
    */
   async function playFeedbackAudioSequence(clips = [], requestedVolume = 0.5, options = {}) {
-    const fallbackToSpeechSynthesis = options.fallbackToSpeechSynthesis !== false;
     const isLiveCoaching = Boolean(options._liveCoaching);
     const playSeq = sessionSeq;
     const myAudioSeq = ++audioPlaySeq;
@@ -590,7 +591,6 @@ export function useVideoLetterAi() {
     isNpcSpeaking = true;
     try {
       await audioPlayer.playSequence(clips, requestedVolume, {
-        fallbackToSpeechSynthesis,
         shouldContinue: () => playSeq === sessionSeq && myAudioSeq === audioPlaySeq
       });
     } finally {
@@ -608,20 +608,19 @@ export function useVideoLetterAi() {
   async function speakFeedback(textOrCue, options = {}) {
     const {
       volume = 0.45,
-      fallbackToSpeechSynthesis = true,
       force = false
     } = options;
     if (!force && (isNpcSpeaking || isLiveCoachingPlaying)) {
       return false;
     }
     const clip = audioPlayer.findCoachingClip(textOrCue);
-    if (!audioPlayer.hasPlayableTtsSource(clip, fallbackToSpeechSynthesis)) {
+    if (!audioPlayer.hasPlayableTtsSource(clip)) {
       return false;
     }
     if (force) {
       audioPlayer.stop();
     }
-    await playFeedbackAudioSequence([clip], volume, { fallbackToSpeechSynthesis, _liveCoaching: true });
+    await playFeedbackAudioSequence([clip], volume, { _liveCoaching: true });
     return true;
   }
 

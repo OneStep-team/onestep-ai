@@ -78,16 +78,13 @@ public class GmsAiConfig {
         if (typecastProps.isApiKeyConfigured()) {
             configured.defaultHeader("X-API-KEY", typecastProps.apiKey());
         }
-        if (typecastProps.isConfigured()) {
-            log.info("[AI Init] typecastRestClient -> 활성화 (model={}, defaultVoice={}, minsuVoice={}, jiyuVoice={})",
-                    typecastProps.model(),
-                    typecastProps.defaultVoiceId() != null && !typecastProps.defaultVoiceId().isBlank(),
-                    typecastProps.minsuVoiceId() != null && !typecastProps.minsuVoiceId().isBlank(),
-                    typecastProps.jiyuVoiceId() != null && !typecastProps.jiyuVoiceId().isBlank());
-        } else if (typecastProps.isApiKeyConfigured()) {
-            log.warn("[AI Init] typecastRestClient -> TYPECAST_API_KEY는 설정되었으나 보이스 ID가 비어 있어 OpenAI TTS 폴백 사용. TYPECAST_VOICE_DEFAULT(또는 MINSU/JIYU)를 설정해 주세요.");
+        if (!typecastProps.isApiKeyConfigured()) {
+            log.warn("[AI Init] typecastRestClient -> TYPECAST_API_KEY 미설정: 음성 없이 텍스트만 제공합니다.");
+        } else if (!typecastProps.hasAllVoices()) {
+            log.warn("[AI Init] typecastRestClient -> 비어 있는 보이스 ID가 있습니다. TYPECAST_VOICE_DEFAULT(안내)/MINSU/JIYU를 모두 설정해 주세요. ({})",
+                    typecastProps);
         } else {
-            log.info("[AI Init] typecastRestClient -> 미설정 (OpenAI TTS 폴백 사용)");
+            log.info("[AI Init] typecastRestClient -> 활성화 (model={}, 안내·민수·지유 보이스 설정됨)", typecastProps.model());
         }
         return configured.build();
     }
@@ -104,7 +101,11 @@ public class GmsAiConfig {
             boolean jsonMode,
             int timeoutSeconds
     ) {
-        if (props.mockEnabled() || !props.isApiKeyConfigured()) {
+        if (!props.mockEnabled() && !props.isApiKeyConfigured()) {
+            throw new IllegalStateException(
+                    "GMS_API_KEY 가 없습니다. 키 없이 가짜 응답으로 개발하려면 AI_MOCK_ENABLED=true 로 실행하세요.");
+        }
+        if (props.mockEnabled()) {
             log.info("[AI Init] {} -> MockChatModel 활성화 (mockEnabled={}, apiKeyConfigured={})",
                     beanName, props.mockEnabled(), props.isApiKeyConfigured());
             return new MockChatModel(modelName);
@@ -122,6 +123,10 @@ public class GmsAiConfig {
                 .logResponses(props.logRequests());
         if (jsonMode) {
             builder.responseFormat("json_object");
+        }
+        // 리포트는 기록을 옮기는 글이라 표현이 흔들리지 않게 낮춘다. 추론 모델은 이 값을 받지 않으므로 gpt-4 계열에만 쓴다.
+        if ("reportModel".equals(beanName) && modelName.startsWith("gpt-4")) {
+            builder.temperature(0.3);
         }
         return builder.build();
     }

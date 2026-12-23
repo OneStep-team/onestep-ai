@@ -65,6 +65,22 @@ export function isLookingAtNpc(landmarks, npcSide = 'CENTER', mirrorX = true) {
  * 총 0.35초(350ms) 또는 유효 프레임 25% 이상 + 최고 신뢰도 0.50 이상 잡히면 성공으로 인정한다.
  */
 const EXPRESSION_PASS_CONFIDENCE = 0.50;
+/** 마지막 말소리 뒤 이 시간까지는 입 모양이 말하는 중이라고 본다. */
+const SPEAKING_MOUTH_MS = 400;
+/** 슬픔·화남처럼 겹쳐 보이는 표정에서 목표 감정이 1위와 이만큼 이내면 목표 표정으로 인정한다. */
+const NEAR_TIE_MARGIN = 0.05;
+const MIN_TARGET_SCORE = 0.30;
+
+function matchesTarget(smoothed, targetEmotion) {
+  if (smoothed.detectedEmotion === targetEmotion) {
+    return smoothed.confidence >= EXPRESSION_PASS_CONFIDENCE;
+  }
+  if (targetEmotion === 'NEUTRAL' || smoothed.detectedEmotion === 'NEUTRAL') {
+    return false;
+  }
+  const target = smoothed.scores[targetEmotion] || 0;
+  return target >= MIN_TARGET_SCORE && smoothed.scores[smoothed.detectedEmotion] - target <= NEAR_TIE_MARGIN;
+}
 
 export function createSessionTracker({
   targetEmotion = 'HAPPY',
@@ -155,12 +171,14 @@ export function createSessionTracker({
       continuousNoFaceMs = 0;
       lastFaceSeenMs = timestampMs;
 
-      const rawResult = classifyBlendshapes(blendshapes, currentBaseline);
+      const rawResult = classifyBlendshapes(blendshapes, currentBaseline, {
+        speaking: lastSpeechMs !== null && timestampMs - lastSpeechMs <= SPEAKING_MOUTH_MS
+      });
       const smoothed = smoother.update(rawResult);
       const looking = isLookingAtNpc(landmarks, npcSide, mirrorX);
-      const cue = extractExpressionCue(targetEmotion, smoothed.detectedEmotion, blendshapes);
       const targetScore = smoothed.scores[targetEmotion] || 0;
-      const isMatchedNow = smoothed.detectedEmotion === targetEmotion && smoothed.confidence >= EXPRESSION_PASS_CONFIDENCE;
+      const isMatchedNow = matchesTarget(smoothed, targetEmotion);
+      const cue = extractExpressionCue(targetEmotion, isMatchedNow ? targetEmotion : smoothed.detectedEmotion, blendshapes);
 
       frameHistory.push({
         timestampMs,
@@ -180,6 +198,7 @@ export function createSessionTracker({
         faceDetected: true,
         detectedEmotion: smoothed.detectedEmotion,
         confidence: smoothed.confidence,
+        emotionScores: smoothed.scores,
         isLookingAtNpc: looking,
         isExpressionOk: isMatchedNow,
         expressionCue: cue

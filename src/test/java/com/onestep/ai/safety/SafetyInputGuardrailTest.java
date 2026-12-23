@@ -34,7 +34,7 @@ class SafetyInputGuardrailTest {
 
     private SafetyInputGuardrail createGuardrail() {
         GmsAiProperties props = new GmsAiProperties(
-                "", null, null, null, null, null, null, null, 10, 45, true, false
+                "", null, null, null, null, null, null, 10, 45, true, false
         );
         ChatModel unusedClassifier = mock(ChatModel.class);
         SafetyGuardService service = new SafetyGuardService(

@@ -37,7 +37,7 @@ class DialogueSessionServiceTest {
 
     private DialogueSessionService createService(boolean mockEnabled, String apiKey, ChatModel chatModel, SessionDraftCache cache) {
         GmsAiProperties props = new GmsAiProperties(
-                apiKey, null, null, null, null, null, null, null, 2, 45, mockEnabled, false
+                apiKey, null, null, null, null, null, null, 2, 45, mockEnabled, false
         );
         JsonMapper jsonMapper = JsonMapper.builder().build();
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -80,7 +80,7 @@ class DialogueSessionServiceTest {
         ));
 
         assertThat(draftResp.recommendedTimings().commLevel()).isEqualTo(2);
-        assertThat(draftResp.recommendedTimings().dialogueTransitionDelayMs()).isEqualTo(4500);
+        assertThat(draftResp.recommendedTimings().dialogueTransitionDelayMs()).isEqualTo(2500);
         assertThat(draftResp.recommendedTimings().vadSilenceEndMs()).isEqualTo(3500);
 
         // 1) '잘 모르겠어' 1차: hint 즉시 제공 + highlight=false
@@ -125,7 +125,7 @@ class DialogueSessionServiceTest {
 
         NextTurnResponse nextResp = service.nextTurn(101L, new NextTurnRequest(1, correctChoice.index(), null));
         assertThat(nextResp.refinedApplied()).isTrue();
-        assertThat(nextResp.recommendedTransitionDelayMs()).isEqualTo(4500);
+        assertThat(nextResp.recommendedTransitionDelayMs()).isEqualTo(2500);
         assertThat(nextResp.nextTurn().turnNo()).isEqualTo(2);
         assertThat(nextResp.nextTurn().npcLine()).contains("천천히 잘 따라왔어!");
     }
@@ -207,7 +207,7 @@ class DialogueSessionServiceTest {
     }
 
     @Test
-    void generatesNewTopicAndDraftInSingleLlmCallAndHandlesMockAndFallback() {
+    void generatesNewTopicAndDraftAndHandlesMockAndFallback() {
         ChatModel llm = mock(ChatModel.class);
         org.mockito.ArgumentCaptor<ChatMessage[]> msgCaptor = org.mockito.ArgumentCaptor.forClass(ChatMessage[].class);
         when(llm.chat(msgCaptor.capture()))
@@ -236,14 +236,15 @@ class DialogueSessionServiceTest {
                 List.of(new CreateDraftRequest.RecentTopicSummary("모래성이 무너진 날", EmotionType.SAD, "위로하기"))
         ));
 
-        verify(llm, times(1)).chat(any(ChatMessage[].class));
+        cache.get(404L).orElseThrow().awaitDraft(java.time.Duration.ofSeconds(2));
+        verify(llm, times(2)).chat(any(ChatMessage[].class));
         assertThat(generated.selectedTopicId()).isNull();
         assertThat(generated.topicTitle()).isEqualTo("딸기빵 마지막 하나");
         assertThat(generated.topicSituation()).contains("딸기빵");
         assertThat(generated.targetSkill()).isEqualTo("기쁨 나누기");
         assertThat(generated.isFallback()).isFalse();
         assertThat(cache.get(404L).orElseThrow().selectedTopic().title()).isEqualTo("딸기빵 마지막 하나");
-        String userPromptSent = msgCaptor.getValue()[1].toString();
+        String userPromptSent = msgCaptor.getAllValues().get(0)[1].toString();
         assertThat(userPromptSent).contains("모래성이 무너진 날");
 
         // Mock 모드: topicId null, title/situation 생성
@@ -314,13 +315,111 @@ class DialogueSessionServiceTest {
     }
 
     @Test
+    void keepsOriginalLineWhenRefineChangesTheQuestion() throws Exception {
+        ChatModel llm = mock(ChatModel.class);
+        when(llm.chat(anyString())).thenReturn("{\"npcLine\":\"딸기빵이 하나 남아서 샀어. 나한테 해 줄 말 있어?\"}");
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(llm.chat(any(ChatMessage[].class)))
+                .thenAnswer(inv -> reply(calls.incrementAndGet() == 1 ? OPENING_JSON : CONTINUATION_JSON));
+        DialogueSessionService service = createService(false, "dummy-key", llm, new SessionDraftCache());
+
+        service.createDraft(generateRequest(603L));
+        service.refineOnWrongOrUnknown(603L, new RefineTurnRequest(1, 3, "잘 모르겠어", true, 1, null));
+        Thread.sleep(150);
+
+        NextTurnResponse next = service.nextTurn(603L, new NextTurnRequest(1, 1, null));
+        assertThat(next.refinedApplied()).isFalse();
+        assertThat(next.nextTurn().npcLine()).isEqualTo("딸기빵이 하나 남아서 샀어. 왜 기쁠까?");
+    }
+
+    @Test
+    void givesEachCommLevelItsOwnWritingRules() {
+        DialoguePromptBuilder pb = new DialoguePromptBuilder();
+        for (int level = 1; level <= 3; level++) {
+            for (String prompt : List.of(pb.buildOpeningSystemPrompt(level), pb.buildContinuationSystemPrompt(level),
+                    pb.buildTopicAndOpeningSystemPrompt(level), pb.buildDraftSystemPrompt(level))) {
+                assertThat(prompt).contains("이 아이의 수준: " + level).doesNotContain("LEVEL_RULES");
+            }
+        }
+    }
+
+    private static final String OPENING_JSON = """
+            {"topic":{"title":"딸기빵 마지막 하나","situation":"먹고 싶던 딸기빵이 하나 남은 날","targetSkill":"기쁨 나누기"},
+             "turns":[{"line":"안녕! 나 지금 기분이 어때 보여?","hint":"입꼬리를 봐!","ok":{"t":"기뻐 보여","e":"😄","r":"맞아!"},"no":{"t":"슬퍼 보여","e":"😢","r":"아니야~"}}]}
+            """;
+    private static final String CONTINUATION_JSON = """
+            {"turns":[
+              {"line":"딸기빵이 하나 남아서 샀어. 왜 기쁠까?","hint":"딸기빵!","ok":{"t":"딸기빵을 사서","e":"🍓","r":"응!"},"no":{"t":"비가 와서","e":"🌧️","r":"아니야~"}},
+              {"line":"신난 나한테 어떤 말을 해줄래?","hint":"축하하자!","ok":{"t":"정말 좋겠다","e":"💛","r":"고마워!"},"no":{"t":"집에 갈래","e":"🏠","r":"같이 얘기하자"}}],
+             "closingLine":"영상편지로 웃으며 인사해 볼까?"}
+            """;
+
+    private static ChatResponse reply(String json) {
+        return ChatResponse.builder().aiMessage(AiMessage.from(json)).build();
+    }
+
+    private static CreateDraftRequest generateRequest(long sessionId) {
+        return new CreateDraftRequest(
+                sessionId, PlaceCode.BAKERY, "지유", null, null, List.of(),
+                new ChildProfileContext(1L, "하늘", 8, 2, "딸기", null, null, List.of(), List.of(), "SUNNY", 21.0),
+                List.of(), null, true, List.of()
+        );
+    }
+
+    @Test
+    void returnsFirstTurnBeforeContinuationFinishesAndNextTurnWaitsForIt() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        ChatModel llm = mock(ChatModel.class);
+        when(llm.chat(any(ChatMessage[].class))).thenAnswer(inv -> {
+            if (calls.incrementAndGet() == 1) {
+                return reply(OPENING_JSON);
+            }
+            release.await();
+            return reply(CONTINUATION_JSON);
+        });
+        SessionDraftCache cache = new SessionDraftCache();
+        DialogueSessionService service = createService(false, "dummy-key", llm, cache);
+
+        CreateDraftResponse started = service.createDraft(generateRequest(601L));
+        assertThat(started.isFallback()).isFalse();
+        assertThat(started.firstTurn().npcLine()).contains("기분이 어때 보여");
+        assertThat(cache.get(601L).orElseThrow().fullDraft()).isNotDone();
+
+        var next = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> service.nextTurn(601L, new NextTurnRequest(1, 1, null)));
+        Thread.sleep(100);
+        assertThat(next).isNotDone();
+        release.countDown();
+        assertThat(next.get(3, java.util.concurrent.TimeUnit.SECONDS).nextTurn().npcLine()).startsWith("딸기빵이 하나 남아서");
+        assertThat(service.nextTurn(601L, new NextTurnRequest(3, 1, null)).nextTurn().npcLine()).startsWith("영상편지로");
+    }
+
+    @Test
+    void keepsSameTopicWithTemplateTurnsWhenContinuationKeepsFailing() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        ChatModel llm = mock(ChatModel.class);
+        when(llm.chat(any(ChatMessage[].class)))
+                .thenAnswer(inv -> reply(calls.incrementAndGet() == 1 ? OPENING_JSON : "BROKEN"));
+        DialogueSessionService service = createService(false, "dummy-key", llm, new SessionDraftCache());
+
+        CreateDraftResponse started = service.createDraft(generateRequest(602L));
+        NextTurnResponse next = service.nextTurn(602L, new NextTurnRequest(1, 1, null));
+
+        assertThat(started.isFallback()).isFalse();
+        assertThat(next.nextTurn().turnNo()).isEqualTo(2);
+        assertThat(next.nextTurn().npcLine()).contains("딸기빵 마지막 하나");
+        assertThat(calls.get()).isEqualTo(4); // 1턴 1회 + 2~4턴 3회 시도
+    }
+
+    @Test
     void enforcesPeerBanmalNoMirrorPromptRulesAndNaturalKoreanTemplates() {
         DialoguePromptBuilder pb = new DialoguePromptBuilder();
         ChildProfileContext profile = new ChildProfileContext(
                 1L, "하늘", 8, 2, "그네", null, null, List.of(), List.of(), "SUNNY", 21.0
         );
-        String sys = pb.buildTopicAndDraftSystemPrompt();
-        String usr = pb.buildTopicAndDraftUserPrompt(
+        String sys = pb.buildTopicAndOpeningSystemPrompt(2);
+        String usr = pb.buildTopicAndOpeningUserPrompt(
                 PlaceCode.PLAYGROUND, "민수", null,
                 new TopicRecommendationEngine.GeneratedTopicSeed(EmotionType.SAD, "위로하기", 2),
                 List.of(), profile, "가이드"

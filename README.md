@@ -7,18 +7,18 @@ flowchart LR
   FE["FE (Vue 3) + mediapipe-client\n표정·눈맞춤·VAD (영상 미전송)"] -->|수치 + WebM| BE["BE (:8080)\nMySQL 전담"]
   BE -->|"/api/ai/** (HTTP)"| AI["AI (:8081)\ncom.onestep.ai"]
   AI -->|LangChain4j / RestClient| GMS["SSAFY GMS (OpenAI 호환)\ngpt-4.1 · gpt-6-luna · whisper-1"]
-  AI -->|RestClient (미설정 시 OpenAI 폴백)| TC["Typecast ssfm-v30 (TTS)"]
+  AI -->|RestClient (미설정·실패 시 텍스트만)| TC["Typecast ssfm-v30 (TTS)"]
 ```
 
 ## 빠른 실행 및 검증
 ```bash
-# 1. 환경변수 설정 (GMS_API_KEY 없으면 자동으로 Mock/Fallback 모드 동작)
+# 1. 환경변수 설정 (GMS_API_KEY 필수. 키 없이 개발할 때만 AI_MOCK_ENABLED=true)
 cp .env.example .env
 
 # 2. AI 서버 기동 (http://localhost:8081)
 ./gradlew bootRun
 
-# 3. 전체 자동 테스트 (Java 120/120 PASS, 라이브 5 skipped + Node 18/18 PASS)
+# 3. 전체 자동 테스트 (Java 127/127 PASS, 라이브 5 skipped + Node 19/19 PASS)
 ./gradlew test --no-daemon --rerun-tasks
 cd mediapipe-client && node --test tests/videoLetterAi.test.js
 ```

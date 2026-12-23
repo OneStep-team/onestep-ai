@@ -34,7 +34,7 @@ class TopicPromptSummarizerServiceTest {
     @Test
     void runsAiServicesThroughSafetyInputGuardrailAndParsesStructuredSummary() {
         GmsAiProperties props = new GmsAiProperties(
-                "dummy-key", null, null, null, null, null, null, null, 10, 60, false, false
+                "dummy-key", null, null, null, null, null, null, 10, 60, false, false
         );
         ChatModel fastModel = mock(ChatModel.class);
         when(fastModel.chat(any(ChatRequest.class)))
@@ -98,7 +98,7 @@ class TopicPromptSummarizerServiceTest {
     @Test
     void generatesPreviewAndCoachingTipWithoutMemoAndBlocksRiskTitleHint() {
         GmsAiProperties props = new GmsAiProperties(
-                "dummy-key", null, null, null, null, null, null, null, 10, 60, false, false
+                "dummy-key", null, null, null, null, null, null, 10, 60, false, false
         );
         ChatModel topicModel = mock(ChatModel.class);
         when(topicModel.chat(any(ChatRequest.class)))

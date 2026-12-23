@@ -72,7 +72,7 @@ class VideoLetterServiceTest {
             TtsClient ttsClient
     ) {
         GmsAiProperties props = new GmsAiProperties(
-                apiKey, null, null, null, null, null, null, null, 5, 60, mockEnabled, false
+                apiKey, null, null, null, null, null, null, 5, 60, mockEnabled, false
         );
         JsonMapper jsonMapper = JsonMapper.builder().build();
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -485,7 +485,7 @@ class VideoLetterServiceTest {
         try {
             GmsAiProperties props = new GmsAiProperties(
                     "dummy-key", "http://127.0.0.1:" + server.getAddress().getPort(),
-                    null, null, null, null, "whisper-1", null, 5, 60, false, false
+                    null, null, null, null, "whisper-1", 5, 60, false, false
             );
             RestClient client = RestClient.create(props.baseUrl());
             WhisperSttClient stt = new WhisperSttClient(
@@ -546,6 +546,15 @@ class VideoLetterServiceTest {
                 .contains(true);
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "새치기하면 사과해야지", null, false))
                 .contains(true);
+        // 짧은 안부·응원도 공감으로 인정하되, "나는 괜찮아"처럼 자기 얘기면 문맥 판정으로 넘긴다
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "괜찮아?", null, false)).contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "힘내", null, false)).contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SURPRISED, "괜찮아", null, false)).contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SAD, "나는 괜찮아", null, false)).isEmpty();
+        // 공감 낱말이 들어 있어도 무시하거나 탓하는 말은 바로 통과시키지 않고 문맥 판정으로 넘긴다
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SAD, "속상하든 말든 상관없어", null, false)).isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "네가 새치기했잖아", null, false)).isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "차례를 기다려", null, false)).isEmpty();
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SURPRISED, "깜짝 놀랐겠다 조심해", null, false))
                 .contains(true);
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "잠깐 쉬면서 천천히 하자", null, false))
@@ -605,7 +614,7 @@ class VideoLetterServiceTest {
         try {
             GmsAiProperties props = new GmsAiProperties(
                     "dummy-key", "http://127.0.0.1:" + server.getAddress().getPort(),
-                    null, null, null, null, "whisper-1", null, 5, 60, false, false
+                    null, null, null, null, "whisper-1", 5, 60, false, false
             );
             WhisperSttClient stt = new WhisperSttClient(
                     RestClient.create(props.baseUrl()), props, Executors.newVirtualThreadPerTaskExecutor(), JsonMapper.builder().build()
@@ -719,5 +728,48 @@ class VideoLetterServiceTest {
         ), null);
         assertThat(textOnly.feedbackAudioBase64()).isNull();
         assertThat(textOnly.feedbackAudios()).allSatisfy(clip -> assertThat(clip.audioBase64()).isNull());
+    }
+
+    private static VideoLetterEvaluateRequest spokenAttempt(long sessionId, String speech) {
+        return new VideoLetterEvaluateRequest(
+                sessionId, 1, false, "지유", PlaceCode.BAKERY, 2, EmotionType.HAPPY,
+                "생일 케이크 사는 날", "지유 생일", "감정 공감",
+                EmotionType.HAPPY, 0.85, 80.0, true, ExpressionCue.NONE, null,
+                speech, null, null, null, true
+        );
+    }
+
+    @Test
+    void doesNotRecordAttemptWhenEvaluationFails() {
+        ChatModel evalModel = mock(ChatModel.class);
+        when(evalModel.chat(any(dev.langchain4j.data.message.ChatMessage.class),
+                any(dev.langchain4j.data.message.ChatMessage.class))).thenThrow(new RuntimeException("quota"));
+        TestBundle bundle = createBundle("test-key", false, evalModel, mock(WhisperSttClient.class), mock(TtsClient.class));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> bundle.service().evaluate(spokenAttempt(901L, "케이크에 초가 몇 개야"), null))
+                .isInstanceOf(VideoLetterEvaluationException.class);
+
+        assertThat(bundle.tracker().getSummary(901L).attemptLogs()).isEmpty();
+    }
+
+    @Test
+    void returnsTextOnlyWhenVoiceIsSlowerThanResponseBudget() {
+        TtsClient slowTts = mock(TtsClient.class);
+        when(slowTts.voiceKeyFor(any())).thenReturn("default");
+        when(slowTts.synthesizeFriendlyFeedback(anyString(), any(), any())).thenAnswer(ignored -> {
+            Thread.sleep(5_000);
+            return Optional.of(new byte[]{1});
+        });
+        TestBundle bundle = createBundle(true, mock(ChatModel.class), mock(WhisperSttClient.class), slowTts);
+        bundle.service().responseBudget = java.time.Duration.ofMillis(200);
+
+        long start = System.nanoTime();
+        VideoLetterEvaluateResponse response = bundle.service().evaluate(spokenAttempt(902L, "정말 축하해"), null);
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(java.time.Duration.ofSeconds(3));
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.feedbackAudioBase64()).isNull();
+        assertThat(response.feedbackAudios()).isNotEmpty().allSatisfy(clip -> assertThat(clip.text()).isNotBlank());
     }
 }

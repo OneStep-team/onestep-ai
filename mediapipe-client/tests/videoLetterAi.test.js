@@ -850,7 +850,7 @@ test('이전 세션 콜백이 늦게 끝나도 새 세션을 덮어쓰지 않으
   }
 });
 
-test('실시간 하단 피드백 음성 코칭: Typecast 클립 우선 재생, 에코 차단, 쿨다운/상한, speechSynthesis 폴백 및 audioFilename 반환', async () => {
+test('실시간 하단 피드백 음성 코칭: Typecast 클립 우선 재생, 에코 차단, 쿨다운/상한, 브라우저 내장 음성 미사용 및 audioFilename 반환', async () => {
   const origPerf = globalThis.performance;
   const origRaf = globalThis.requestAnimationFrame;
   const origCancelRaf = globalThis.cancelAnimationFrame;
@@ -869,7 +869,6 @@ test('실시간 하단 피드백 음성 코칭: Typecast 클립 우선 재생, �
   let endedPayload = null;
   const playedAudios = [];
   const spokenUtterances = [];
-  let cancelCalls = 0;
   let finishCurrentAudio = null;
 
   globalThis.performance = { now: () => nowMs };
@@ -965,9 +964,7 @@ test('실시간 하단 피드백 음성 코칭: Typecast 클립 우선 재생, �
         u.onend();
       }
     },
-    cancel() {
-      cancelCalls++;
-    }
+    cancel() {}
   };
 
   try {
@@ -1070,23 +1067,21 @@ test('실시간 하단 피드백 음성 코칭: Typecast 클립 우선 재생, �
     assert.ok(endedPayload);
     assert.equal(endedPayload.audioFilename, 'speech.mp4');
 
-    // 6) coachingPack에 없는 문구는 speechSynthesis ko-KR 폴백(볼륨 <= 0.5)으로 읽음
+    // 6) coachingPack에 없는 문구는 브라우저 내장 음성으로 대신 읽지 않음
     const spoke = await ai.speakFeedback('두 눈을 동그랗게 떠 볼까?', { volume: 0.9 });
-    assert.equal(spoke, true);
-    assert.equal(spokenUtterances.length, 1);
-    assert.equal(spokenUtterances[0].lang, 'ko-KR');
-    assert.equal(spokenUtterances[0].volume, 0.5);
+    assert.equal(spoke, false);
 
-    // 7) playFeedbackAudioSequence에 audioBase64가 없고 text만 있을 때도 speechSynthesis 폴백
+    // 7) audioBase64 없이 text만 있는 클립은 건너뛰고 바로 끝남
     await ai.playFeedbackAudioSequence([{ text: '좋아, 다시 해 볼까?', audioBase64: null }], 0.45);
-    assert.equal(spokenUtterances.length, 2);
-    assert.equal(spokenUtterances[1].volume, 0.45);
-    assert.ok(cancelCalls >= 2);
+    assert.equal(spokenUtterances.length, 0);
+    assert.equal(playedAudios.length, 1);
 
-    // 8) stopCall() 호출 시 speechSynthesis.cancel() 및 활성 오디오 정리
-    const cancelsBeforeStop = cancelCalls;
+    // 8) 재생 중 stopCall() 호출 시 활성 오디오를 멈추고 대기를 끝냄
+    const playing = ai.playFeedbackAudioSequence([coachingPack[0]], 0.45);
+    assert.equal(playedAudios.length, 2);
     await ai.stopCall();
-    assert.ok(cancelCalls > cancelsBeforeStop);
+    await playing;
+    assert.equal(playedAudios[1].paused, true);
   } finally {
     globalThis.performance = origPerf;
     globalThis.requestAnimationFrame = origRaf;
@@ -1502,4 +1497,39 @@ test('audit 회귀: NPC 재생 중 녹음 제외, volume=0 무음, 인터럽트 
     globalThis.Blob = origBlob;
     globalThis.Audio = origAudio;
   }
+});
+
+const pair = (name, value) => ({ [`${name}Left`]: value, [`${name}Right`]: value });
+
+test('평소 눈썹이 낮고 눈이 가는 얼굴도 보정한 뒤 무표정은 무표정, 표정은 표정으로 읽는다', () => {
+  const resting = { ...pair('browDown', 0.38), ...pair('eyeSquint', 0.45), ...pair('mouthFrown', 0.12), ...pair('mouthPress', 0.15) };
+  assert.equal(isRestingNeutralFrame(resting), true);
+  assert.equal(classifyBlendshapes(resting).detectedEmotion, 'ANGRY'); // 보정 전에는 화난 얼굴로 잘못 읽힌다
+
+  const baseline = calibrateNeutralBaseline(Array.from({ length: 20 }, () => resting));
+  const read = (change) => classifyBlendshapes({ ...resting, ...change }, baseline).detectedEmotion;
+  assert.equal(read({}), 'NEUTRAL');
+  assert.equal(read(pair('mouthSmile', 0.45)), 'HAPPY');
+  assert.equal(read({ ...pair('browDown', 0.72), ...pair('mouthPress', 0.35) }), 'ANGRY');
+  assert.equal(read({ ...pair('mouthFrown', 0.42), browInnerUp: 0.32, mouthShrugLower: 0.25 }), 'SAD');
+  assert.equal(read({ ...pair('browDown', 0.10), ...pair('browOuterUp', 0.40), jawOpen: 0.42 }), 'SURPRISED');
+});
+
+test('보정 도중 잠깐 웃어도 평소 얼굴이 웃는 얼굴로 잡히지 않는다', () => {
+  const samples = [...Array.from({ length: 12 }, () => pair('mouthSmile', 0.04)), ...Array.from({ length: 6 }, () => pair('mouthSmile', 0.30))];
+  assert.ok(calibrateNeutralBaseline(samples).mouthSmileLeft <= 0.05);
+});
+
+test('말하면서 입이 벌어져도 슬픈 표정을 인정하고, 무표정으로 말하면 인정하지 않는다', () => {
+  const run = (face) => {
+    const tracker = createSessionTracker({ targetEmotion: 'SAD' });
+    for (let ms = 0; ms <= 1500; ms += 100) {
+      tracker.markSpeechActive(ms);
+      tracker.pushFrame({ timestampMs: ms, faceDetected: true, blendshapes: face, landmarks: createMockLandmarks() });
+    }
+    return tracker.summarize({ audioDetected: true }).isExpressionOk;
+  };
+  assert.equal(run({ ...pair('mouthFrown', 0.24), browInnerUp: 0.30, mouthShrugLower: 0.10, jawOpen: 0.35 }), true);
+  assert.equal(run({ jawOpen: 0.35 }), false);
+  assert.equal(run({ ...pair('mouthSmile', 0.55), jawOpen: 0.30 }), false);
 });

@@ -7,7 +7,7 @@ export function getLevelTimings(commLevel = 2) {
   if (level === 1) {
     return {
       commLevel: 1,
-      dialogueTransitionDelayMs: 6000,
+      dialogueTransitionDelayMs: 3500,
       vadSilenceEndMs: 4500,
       noResponseThresholdMs: 15000,
       preSpeechBufferMs: 2000,
@@ -17,7 +17,7 @@ export function getLevelTimings(commLevel = 2) {
   if (level === 3) {
     return {
       commLevel: 3,
-      dialogueTransitionDelayMs: 3500,
+      dialogueTransitionDelayMs: 2000,
       vadSilenceEndMs: 3000,
       noResponseThresholdMs: 10000,
       preSpeechBufferMs: 2000,
@@ -26,7 +26,7 @@ export function getLevelTimings(commLevel = 2) {
   }
   return {
     commLevel: 2,
-    dialogueTransitionDelayMs: 4500,
+    dialogueTransitionDelayMs: 2500,
     vadSilenceEndMs: 3500,
     noResponseThresholdMs: 12000,
     preSpeechBufferMs: 2000,

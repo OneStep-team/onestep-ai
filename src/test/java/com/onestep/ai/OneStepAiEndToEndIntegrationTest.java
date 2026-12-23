@@ -65,6 +65,9 @@ import org.springframework.web.client.RestClient;
 )
 class OneStepAiEndToEndIntegrationTest {
 
+    @Autowired
+    private VideoLetterSessionTracker sessionTracker;
+
     @LocalServerPort
     private int port;
 
@@ -86,7 +89,7 @@ class OneStepAiEndToEndIntegrationTest {
                 .body(AiHealthController.HealthResponse.class);
         String expectedTts = typecastProperties.isConfigured()
                 ? "typecast:" + typecastProperties.model()
-                : properties.ttsModel();
+                : "unconfigured";
         assertThat(health).isNotNull();
         assertThat(health.status()).isEqualTo("UP");
         assertThat(health.models())
@@ -160,6 +163,7 @@ class OneStepAiEndToEndIntegrationTest {
         assertThat(draftResp).isNotNull();
         assertThat(draftResp.firstTurn().turnNo()).isEqualTo(1);
         assertThat(draftResp.firstTurn().turnRole()).isEqualTo(TurnRole.EMOTION);
+        assertThat(draftResp.backupTurns()).extracting(turn -> turn.turnNo()).containsExactly(2, 3, 4);
         assertThat(draftResp.episodeSummary()).isNotBlank();
         assertThat(draftResp.recommendedTimings().vadSilenceEndMs()).isEqualTo(3500);
 
@@ -289,10 +293,7 @@ class OneStepAiEndToEndIntegrationTest {
         assertThat(attempt2.playEndingAnimation()).isTrue();
 
         // 10. 누적 영상편지 요약 조회 (2건 기록 확인)
-        VideoLetterSessionTracker.SessionAttemptSummary videoSummary = client.get()
-                .uri("/api/ai/video-letter/sessions/" + sessionId + "/summary")
-                .retrieve()
-                .body(VideoLetterSessionTracker.SessionAttemptSummary.class);
+        VideoLetterSessionTracker.SessionAttemptSummary videoSummary = sessionTracker.getSummary(sessionId);
         assertThat(videoSummary).isNotNull();
         assertThat(videoSummary.attemptLogs()).hasSize(2);
 
@@ -362,10 +363,7 @@ class OneStepAiEndToEndIntegrationTest {
                 .toBodilessEntity();
         assertThat(clearDraft.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
 
-        VideoLetterSessionTracker.SessionAttemptSummary clearedSummary = client.get()
-                .uri("/api/ai/video-letter/sessions/" + sessionId + "/summary")
-                .retrieve()
-                .body(VideoLetterSessionTracker.SessionAttemptSummary.class);
+        VideoLetterSessionTracker.SessionAttemptSummary clearedSummary = sessionTracker.getSummary(sessionId);
         assertThat(clearedSummary).isNotNull();
         assertThat(clearedSummary.attemptLogs()).isEmpty();
     }

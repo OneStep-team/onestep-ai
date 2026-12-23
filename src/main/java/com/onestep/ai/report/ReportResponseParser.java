@@ -58,7 +58,8 @@ public class ReportResponseParser {
                     String title = text(m, "title");
                     String skill = text(m, "targetSkill");
                     String prep = text(m, "situationAndPrep");
-                    String script = text(m, "parentScriptExample");
+                    // 화면이 예시 전체를 큰따옴표로 감싸므로 안쪽 인용은 작은따옴표로 쓴다.
+                    String script = text(m, "parentScriptExample").replaceAll("[\"“”]", "'");
                     String tip = text(m, "coachingTip");
                     int minutes = m.path("durationMinutes").asInt(10);
                     if (!isAnyBlank(title, prep, script)) {
@@ -78,7 +79,7 @@ public class ReportResponseParser {
             }
 
             JsonNode planNode = root.path("nextSessionPlan");
-            EmotionType recEmotion = EmotionType.parseOrDefault(text(planNode, "recommendedEmotion"), fallbackEmotion);
+            EmotionType recEmotion = EmotionType.parseOrDefault(planNode.path("recommendedEmotion").asString(""), fallbackEmotion);
             String recSkill = text(planNode, "recommendedTargetSkill");
             if (recSkill.isBlank()) {
                 recSkill = fallbackSkill;
@@ -118,7 +119,17 @@ public class ReportResponseParser {
             return "";
         }
         String val = node.path(field).asString("");
-        return val != null ? val.trim() : "";
+        return val != null ? toReaderWords(val.trim()) : "";
+    }
+
+    /** 보호자가 읽는 글이므로 모델이 옮겨 적은 내부 코드값을 우리말로 바꾸거나 지운다. */
+    static String toReaderWords(String text) {
+        String words = ReportWords.toKorean(text)
+                .replaceAll("comm_level\\s*=?\\s*([123])(?!\\d)[을를](?=\\s)", "의사소통 수준 $1단계를")
+                .replaceAll("comm_level\\s*=?\\s*([123])(?!\\d)[은는](?=\\s)", "의사소통 수준 $1단계는")
+                .replaceAll("comm_level\\s*=?\\s*([123])(?!\\d)", "의사소통 수준 $1단계");
+        // 글 전체를 감싼 따옴표만 벗긴다. 안에 따옴표가 더 있으면 짝이 깨지므로 그대로 둔다.
+        return words.replaceAll("^[\"“”]([^\"“”]*)[\"“”]$", "$1");
     }
 
     private static boolean isAnyBlank(String... values) {

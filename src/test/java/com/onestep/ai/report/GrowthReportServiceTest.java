@@ -41,7 +41,7 @@ class GrowthReportServiceTest {
 
     private GrowthReportService createService(boolean mockEnabled, String apiKey, ChatModel reportModel) {
         GmsAiProperties props = new GmsAiProperties(
-                apiKey, null, null, null, null, "gpt-4.1", null, null, 10, 5, mockEnabled, false
+                apiKey, null, null, null, null, "gpt-4.1", null, 10, 5, mockEnabled, false
         );
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
         JsonMapper mapper = JsonMapper.builder().build();
@@ -186,6 +186,26 @@ class GrowthReportServiceTest {
     }
 
     @Test
+    void doesNotCallModelOrPraiseWhenNothingWasObserved() {
+        ChatModel reportModel = mock(ChatModel.class);
+        GrowthReportService service = createService(false, "dummy-key", reportModel);
+        ReportGenerateRequest empty = new ReportGenerateRequest(
+                1003L, SessionStatus.CHAT, PlaceCode.PLAYGROUND, "민수", 1L, "미끄럼틀 새치기", "친구가 끼어든 상황",
+                EmotionType.ANGRY, "차례 지키기", null, false, 60, null,
+                List.of(), List.of(), List.of(), null, List.of());
+
+        ReportGenerateResponse resp = service.generate(empty);
+
+        verify(reportModel, times(0)).chat(any(ChatMessage[].class));
+        assertThat(resp.isFallback()).isFalse();
+        assertThat(resp.detail().parentStrengthSummary()).contains("첫 질문에 답하기 전에");
+        assertThat(resp.detail().receptiveCognitiveAnalysis()).contains("평가하지 않았습니다");
+        assertThat(resp.detail().counselorClinicalImpression()).contains("소견을 내지 않습니다");
+        assertThat(resp.detail().nextSessionPlan().recommendedEmotion()).isEqualTo(EmotionType.ANGRY);
+        assertThat(resp.summary()).doesNotContain("INDEPENDENT", "NOT_COMPLETED", "ANGRY");
+    }
+
+    @Test
     void fallsBackToChildProfileLastHomeMissionAndSessionCountWhenPreviousBaselineIsNull() {
         GrowthReportService service = createService(true, "", mock(ChatModel.class));
         String prevMission = "거울 보며 슬픔 표정 3초 놀이";
@@ -233,6 +253,9 @@ class GrowthReportServiceTest {
                 .contains("누적 회기=4")
                 .contains("직전 가정 미션=" + prevMission)
                 .doesNotContain("이전 baseline 없음 (초기 회기)");
+        // 자료에 코드값이 있으면 모델이 보호자 글에 옮겨 적는다. 권장 감정 한 줄만 코드로 준다.
+        assertThat(userPrompt.substring(0, userPrompt.indexOf("[다음 회기 권장 감정]")))
+                .doesNotContainPattern("[A-Z]+_[A-Z]+|HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL|EMOTION|comm_level");
 
         ReportGenerateResponse resp = service.generate(req);
         assertThat(resp.status()).isEqualTo(ReportStatus.DONE);

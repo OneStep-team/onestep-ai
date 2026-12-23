@@ -15,9 +15,9 @@ public record ChildLevelTimings(
     public static ChildLevelTimings forCommLevel(int commLevel) {
         int clamped = Math.clamp(commLevel, 1, 3);
         return switch (clamped) {
-            case 1 -> new ChildLevelTimings(1, 6000, 4500, 15000, 2000, 200);
-            case 3 -> new ChildLevelTimings(3, 3500, 3000, 10000, 2000, 200);
-            default -> new ChildLevelTimings(2, 4500, 3500, 12000, 2000, 200);
+            case 1 -> new ChildLevelTimings(1, 3500, 4500, 15000, 2000, 200);
+            case 3 -> new ChildLevelTimings(3, 2000, 3000, 10000, 2000, 200);
+            default -> new ChildLevelTimings(2, 2500, 3500, 12000, 2000, 200);
         };
     }
 }

@@ -23,7 +23,7 @@ class SafetyGuardServiceTest {
 
     private SafetyGuardService createLiveLikeService(ChatModel fastRefineModel) {
         GmsAiProperties props = new GmsAiProperties(
-                "dummy-key", null, null, null, null, null, null, null, 10, 60, false, false
+                "dummy-key", null, null, null, null, null, null, 10, 60, false, false
         );
         return new SafetyGuardService(
                 new RuleBasedSafetyDetector(),

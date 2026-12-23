@@ -87,6 +87,7 @@ class DialogueLiveQualityTest {
         ));
 
         SessionDraftCache.CachedSessionDraft cached = sessionDraftCache.get(sessionId).orElseThrow();
+        cached.awaitDraft(java.time.Duration.ofSeconds(15));
         System.out.println("[LIVE_DIALOGUE_DRAFT] model=gpt-4.1, elapsedMs=" + draftResp.elapsedMs()
                 + ", within5s=" + (draftResp.elapsedMs() <= 5_000L)
                 + ", fallback=" + draftResp.isFallback()

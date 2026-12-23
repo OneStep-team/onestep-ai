@@ -26,16 +26,25 @@ public class ReportPromptBuilder {
             2. 입력으로 주어진 정량 수치(정답률, 눈맞춤 비율, 신뢰도, 시도 횟수, 반응 잠복기)를 임의로 바꾸지 말고 그대로 인용해 객관적 근거를 제시하세요.
             3. 수용언어·사회인지(짧은 대화 1~3턴)와 표현언어·화용·비언어(영상편지 표정·눈맞춤·자발화)를 명확히 분리해 분석하고, 두 영역 간 격차(수용 vs 표현) 및 촉구 수준(Prompting Level)을 해석하세요.
             4. 가정연계 지도계획(homeMissions)은 2개(① 핵심 사회성·감정 활동, ② 일상 5분 놀이/대화)를 제시하며, 제공된 RAG [가정 연계 활동]을 반영하고 직전 미션(lastHomeMission)과 중복되지 않게 작성하세요.
+               - 두 미션 모두 이번 회기의 목표 기술을 집에서 이어 가는 활동이어야 합니다. 이번에 연습하지 않은 기술을 새로 넣지 마세요.
+               - parentScriptExample에는 부모님이 아이에게 하는 말만 한두 문장 쓰세요. 따옴표나 "라고 말해주세요" 같은 설명은 붙이지 마세요.
             5. 안전/위험 발화(consolidatedAlerts)가 1건 이상 있으면 safetyObservation에 발생 위치·유형·확인된 발화 맥락 및 보호자/전문가 즉시 확인 안내를 반드시 구체적으로 서술하세요. 없으면 특이 안전 신호가 관찰되지 않았음을 명확히 적으세요.
-            6. 이모지와 과장된 감탄사("정말 대단해요!", "완벽해요!" 등)는 사용하지 말고, 차분하고 객관적인 한국 아동발달센터 보고서 어조를 유지하세요.
+            6. 기록에 없는 것은 쓰지 마세요. '미측정', '미기록', '기록 없음', '미실시'인 항목은 측정하지 않았다고만 적고, 잘했다거나 어려움이 없었다고 평가하지 마세요.
+               - 이전 정답률·성공률·눈맞춤 수치가 없으면 "성장했다/향상됐다/좋아졌다"처럼 이전과 비교하지 마세요. 원인(긴장, 경험 부족 등)은 추측하지 마세요.
+               - "모두 스스로 해냈다"는 모든 턴의 1차정답=true이고 영상편지도 1차에 성공했을 때만 쓰세요. 도움을 받았으면 어떤 도움이었는지 적으세요.
+               - '1차정답=false'인 턴은 한 번에 맞혔다고 쓰지 마세요.
+               - '전체 1차 독립 정답률'은 모든 턴을 합친 비율입니다. 특정 턴의 정답률로 쓰지 말고, 턴별로는 한 번에 맞혔는지와 몇 번 시도했는지만 쓰세요.
+            7. 보호자가 읽을 수 있게 쓰세요. 영문 코드나 변수 이름을 쓰지 말고 입력에 적힌 우리말로 쓰세요. 밀리초는 초로 바꿔 쓰세요(6667ms → 약 6.7초).
+            8. nextSessionPlan의 recommendedEmotion은 입력의 [다음 회기 권장 감정]을 그대로 쓰고, 기술·관찰 포인트도 그 감정에 맞추세요.
+            9. 이모지와 과장된 감탄사("정말 대단해요!", "완벽해요!" 등), 근거 없는 평가어("모범적", "우수", "탁월", "확연히")는 사용하지 말고, 차분하고 객관적인 한국 아동발달센터 보고서 어조를 유지하세요.
 
             [출력 JSON 스키마 — 정확히 아래 키만 사용]
             {
               "sessionOverview": "회기 장소, NPC, 연습 주제·상황, 목표 감정·기술, 완료 방식(2~3문장)",
               "parentStrengthSummary": "부모님을 위한 강점 우선 총평: 오늘 아이가 잘한 구체적 행동·말·노력 근거 포함(3문장 이내 간결 작성)",
               "receptiveCognitiveAnalysis": "[객관적 평가 - 수용·사회인지] 1턴 감정읽기 / 2턴 상황인식 / 3턴 반응선택 각각의 수행, 촉구 수준(독립/언어힌트/시각강조/'잘 모르겠어'), 반응 잠복기(제공 시) 상세 기술(4~5문장)",
-              "expressiveNonverbalAnalysis": "[객관적 평가 - 표현·화용·비언어] 영상편지 미실시 시 QUIT 사유 서술, 실시 시 1~3차 시도별 목표 vs 인식 표정·신뢰도·부족 얼굴 단서, 눈맞춤 비율(추이), 실제 자발화 원문·어절 수·발화 개시 잠복기·음량/얼굴이탈 지표 상세 분석(4~6문장)",
-              "counselorClinicalImpression": "[임상 소견 - 상담사·치료사용] 수용 vs 표현 균형 및 격차 해석, 촉구 의존도 변화, 혼동 감정 패턴 및 주의집중/인지 부하 평가, 이전 회기 대비 변화 추이(4~5문장)",
+              "expressiveNonverbalAnalysis": "[객관적 평가 - 표현·화용·비언어] 영상편지 미실시 시 그만하기를 고른 사실만 서술, 실시 시 1~3차 시도별 목표 vs 인식 표정·신뢰도·부족 얼굴 단서, 눈맞춤 비율(추이), 실제 자발화 원문·어절 수·발화 개시 잠복기·음량/얼굴이탈 지표 상세 분석(4~6문장)",
+              "counselorClinicalImpression": "[임상 소견 - 상담사·치료사용] 수용 vs 표현 균형 및 격차 해석, 촉구 의존도 변화, 혼동 감정 패턴 및 주의집중/인지 부하 평가, 이전 수치가 있을 때만 변화 추이(3~5문장)",
               "safetyObservation": "[안전·정서 관찰] 위험 발화 감지 여부 및 구체적 관찰·대처 권고(2~3문장)",
               "homeMissions": [
                 {
@@ -58,7 +67,7 @@ public class ReportPromptBuilder {
               "nextSessionPlan": {
                 "recommendedEmotion": "HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL",
                 "recommendedTargetSkill": "차기 권장 목표 기술",
-                "commLevelGuidance": "현재 comm_level 유지/상향/하향 및 대사·대기시간 조절 소견",
+                "commLevelGuidance": "현재 의사소통 수준 유지/상향/하향 및 대사·대기시간 조절 소견",
                 "therapistFocusPoints": "다음 회기 중점 관찰 및 중재 포인트(2문장)"
               }
             }
@@ -121,22 +130,22 @@ public class ReportPromptBuilder {
                 ? "미측정"
                 : String.format("%.1f%%", metrics.overallFirstTryAccuracy());
 
-        return """
+        String prompt = """
                 [아동 및 회기 기본 정보]
-                - 아동: 별명 '%s', 만 %d세, 의사소통 수준 comm_level=%d, 관심사=%s
+                - 아동: 별명 '%s', 만 %d세, 의사소통 수준=%d단계, 관심사=%s
                 - 장소/NPC: %s(%s) / %s, 오늘 날씨=%s, 회기 소요시간=%s
                 - 연습 주제: %s (%s), 목표 감정=%s, 목표 기술=%s, 마무리 선택=%s, AI 기본대체(fallback)=%s
                 - 이전 누적 추이: %s
 
                 [1. 짧은 대화 정량·촉구 요약 (수용·사회인지)]
-                - 전체 1차 독립 정답률: %s | 오답 시도 합계: %d회 | '잘 모르겠어' 횟수: %d회 | 취약 턴: %s | 평균 반응 잠복기: %s
+                - 전체 1차 독립 정답률(모든 턴 합계): %s | 오답 시도 합계: %d회 | '잘 모르겠어' 횟수: %d회 | 취약 턴: %s | 평균 반응 잠복기: %s
                 %s
 
                 [2. 영상편지 정량·비언어·발화 요약 (표현·화용)]
                 - 실시 여부: %s (%d회 시도) | 성공 여부: %s | 촉구 단계: %s | 수용-표현 격차 분류: %s
                 - 평균 표정 신뢰도: %s | 최고 피크 신뢰도: %s | 목표표정 일치비율: %s | 평균 눈맞춤: %s (이전 대비 변화: %s)
                 - 혼동 감정: %s | 부족 얼굴 부위 단서: %s | 평균 발화 어절: %s | 평균 발화개시 잠복기: %s
-                - 예외/음량 신호: 얼굴미인식(NO_FACE)=%d회, 무응답(NO_RESPONSE)=%d회, 작은 목소리 감지=%d회
+                - 예외/음량 신호: 얼굴미인식=%d회, 무응답=%d회, 작은 목소리 감지=%s
                 %s
 
                 [3. 안전·위험 발화 관찰 이력]
@@ -183,11 +192,14 @@ public class ReportPromptBuilder {
                 valueOrNa(metrics.avgSpeechStartLatencyMs(), "ms"),
                 metrics.noFaceCount(),
                 metrics.noResponseCount(),
-                metrics.lowVolumeCount(),
+                videoAttempts.stream().allMatch(a -> a.lowVolumeDetected() == null) ? "미측정" : metrics.lowVolumeCount() + "회",
                 videoBlock,
                 alertsBlock,
                 ragContext
         );
+        // recommendedEmotion은 코드값으로 받아야 하므로 이 줄만 코드를 남긴다.
+        return ReportWords.toKorean(prompt)
+                + "\n[다음 회기 권장 감정]: " + GrowthReportService.nextEmotion(req, metrics).name() + "\n";
     }
 
     private static String formatTurnLine(TurnAnalysis t) {

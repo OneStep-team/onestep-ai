@@ -5,12 +5,9 @@ import java.util.Optional;
 
 /**
  * 영상편지 음성 코칭 TTS 클라이언트 공통 인터페이스.
- * Typecast(주) 및 OpenAI gpt-4o-mini-tts(폴백) 구현체가 공통으로 구현한다.
+ * npcName이 없으면(null) 영상통화 안내 음성, 있으면 해당 NPC(민수/지유)의 피드백 음성으로 합성한다.
  */
 public interface TtsClient {
-
-    record TtsAudioResult(byte[] audio, boolean fallback) {
-    }
 
     Optional<byte[]> synthesizeFriendlyFeedback(String text);
 
@@ -24,7 +21,7 @@ public interface TtsClient {
 
     /**
      * 전역 코칭 클립 캐시 분리용 보이스 식별자.
-     * NPC별 보이스가 다르면 서로 다른 키를 반환하고, 단일 보이스/폴백이면 "default"로 공유한다.
+     * 보이스가 다르면 서로 다른 키를 반환하고, 보이스가 정해지지 않으면 "default"를 반환한다.
      */
     default String voiceKeyFor(String npcName) {
         return "default";
