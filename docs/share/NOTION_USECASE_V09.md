@@ -170,7 +170,7 @@ note for Alert "위험 발화 차단(F1330) 때 생성"
 
 | 유즈케이스 | 쓰는 기술 | 하는 일 |
 | --- | --- | --- |
-| 짧은 대화 F1310 | LangChain4j `1.25.0` + `gpt-4.1` + `gpt-6-luna` + 경량 RAG | `generateTopic=true` 시 주제+4턴 대사·선택지를 1회 호출로 동시 생성·캐싱(60분 TTL, `gpt-4.1`, 직전 감정·목표기술 연속 제외) 후 1턴 즉시 반환. 오답·'잘 모르겠어' 시 0ms 힌트 + 백그라운드 다음 턴 리파인(`gpt-6-luna`). `comm_level`(1~3)별 문장 길이·전환 지연(6.0/4.5/3.5초) 적용 |
+| 짧은 대화 F1310 | LangChain4j `1.25.0` + `gpt-4.1` + `gpt-6-luna` + 경량 RAG | `generateTopic=true` 시 주제+4턴 대사·선택지를 1회 호출로 동시 생성·캐싱(60분 TTL, `gpt-4.1`, 직전 감정·목표기술 연속 제외) 후 1턴 즉시 반환. 오답·'잘 모르겠어' 시 0ms 힌트 + 백그라운드 다음 턴 리파인(`gpt-6-luna`). `comm_level`(1~3)별 문장 길이·전환 지연(3.5/2.5/2.0초) 적용 |
 | 위험 발화 차단 F1330 | 2단계 가드레일 (정규화 규칙 + `gpt-6-luna`) | 모든 아동 입력(선택지·STT)을 AI 처리 전에 검사(Fail-Closed). 감지 시 안정화 문구로 응답하고 보호자 위험 알림(`SELF_HARM`·`VIOLENCE`·`ANXIETY`) 생성 |
 | AI 연습 콘텐츠 생성 F1324 | LangChain4j `1.25.0` + 경량 RAG (방안 D) | 초안 생성 → 형식·수준 검증 → 1회 재생성 → 실패 시 `comm_level`별 기본 콘텐츠(`places.default_content`) 폴백 |
 | 영상편지 녹음·STT·코칭 F1325·F1337(일부) | `whisper-1` (`temperature=0`, `verbose_json`) + `Typecast ssfm-v30` + 연속 핸즈프리 VAD | 원본 영상 미전송(`NF1305`). 인메모리 STT(무음·유튜브 환각·부분 프롬프트 에코 필터), 연속 영상통화(`continuous: true`), NPC/5감정 보이스 전역 8종·시나리오 캐싱 및 실시간 음성 코칭 제공 |

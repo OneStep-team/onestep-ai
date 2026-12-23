@@ -163,7 +163,7 @@
   "isFallback": false,
   "elapsedMs": 3550,
   "ragDocsUsed": 3,
-  "recommendedTimings": { "commLevel": 2, "dialogueTransitionDelayMs": 4500, "vadSilenceEndMs": 3500, "noResponseThresholdMs": 12000, "preSpeechBufferMs": 2000, "minSpeechMs": 200 },
+  "recommendedTimings": { "commLevel": 2, "dialogueTransitionDelayMs": 2500, "vadSilenceEndMs": 3500, "noResponseThresholdMs": 12000, "preSpeechBufferMs": 2000, "minSpeechMs": 200 },
   "episodeSummary": "미끄럼틀 새치기 - 하늘아, 내 표정을 보고 어떤 기분일까?"
 }
 ```
@@ -351,7 +351,7 @@
 | :--- | :--- |
 | `DialogueTurn` | `turnNo`(`int`), `turnRole`(`TurnRole`), `npcLine`(`String`), `hint`(`String|null`), `choices`(`List<DialogueChoice>`) |
 | `DialogueChoice` | `index`(`int`), `text`(`String`), `emoji`(`String`), `isCorrect`(`Boolean|null`), `isUnknown`(`boolean`), `choiceType`(`ChoiceType`), `closingChoice`(`ClosingChoice|null`), `npcReaction`(`String`) |
-| `ChildLevelTimings` | `commLevel`(`1..3`), `dialogueTransitionDelayMs`(`6000/4500/3500`), `vadSilenceEndMs`(`4500/3500/3000`), `noResponseThresholdMs`(`15000/12000/10000`), `preSpeechBufferMs`(`2000`), `minSpeechMs`(`200`) |
+| `ChildLevelTimings` | `commLevel`(`1..3`), `dialogueTransitionDelayMs`(`3500/2500/2000`), `vadSilenceEndMs`(`4500/3500/3000`), `noResponseThresholdMs`(`15000/12000/10000`), `preSpeechBufferMs`(`2000`), `minSpeechMs`(`200`) |
 | `TopicCandidate` | `topicId`, `placeCode`, `title`, `npcEmotion`, `situation`, `targetSkill`, `difficulty`(`1..3`), `isDefault` |
 | `ChildProfileContext` | `childId`, `nickname`, `age`, `commLevel`, `interests`, `weakestEmotion`, `weakestTargetSkill`, `recentTopicIds`, `recentSituations`, `weatherType`, `temperature`, `completedSessionCount`, `emotionStats`, `confusedEmotionPairs`, `weakTurnRole`, `recentClosingChoices`, `lastHomeMission` |
 | `RagDocumentInput` | `docId`, `placeCode`(`null`=공통), `targetSkill`, `title`, `content`, `source` |

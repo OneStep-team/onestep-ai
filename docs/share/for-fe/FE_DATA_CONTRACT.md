@@ -10,7 +10,7 @@
 | :--- | :--- | :--- |
 | **대화 시작 (1턴)** | `firstTurn`(`turnNo`, `turnRole`, `npcLine`, `choices[]`), `recommendedTimings`, `isFallback` | `npcLine` 1문장 출력, 선택지 `text` + `emoji` 렌더 (`isCorrect`는 BE가 제거) |
 | **오답 / `'잘 모르겠어'`** | `isBlocked`, `stabilizingMessage`, `npcReaction`, `highlightCorrectChoice` | `isBlocked=true`면 `stabilizingMessage`만 표시 / `highlightCorrectChoice=true`면 정답 테두리 강조 |
-| **정답 선택** | `praiseReaction`, `nextTurn`, `recommendedTransitionDelayMs` | `recommendedTransitionDelayMs`(`6000/4500/3500ms`) 동안 칭찬 후 `nextTurn` 즉시 전환 |
+| **정답 선택** | `praiseReaction`, `nextTurn`, `recommendedTransitionDelayMs` | `recommendedTransitionDelayMs`(`3500/2500/2000ms`) 동안 칭찬 후 `nextTurn` 즉시 전환 |
 | **4턴 (`CLOSING`)** | `choices[]` (`closingChoice`: `"VIDEO_LETTER"` \| `"QUIT"`) | `VIDEO_LETTER` → `SCR-SES-002` 이동 / `QUIT` → 세션 종료 |
 
 ---
