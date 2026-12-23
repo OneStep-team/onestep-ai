@@ -121,6 +121,13 @@ public class GrowthReportService {
             );
             detail = withoutUnmeasuredClaims(execResult.data(), req.childProfile().nickname(), metrics,
                     req.targetEmotion().koreanNoun());
+            var prev = req.previousBaseline();
+            boolean hasPreviousRecord = prev != null
+                    && (prev.prevShortChatFirstTryRate() != null || prev.prevVideoLetterSuccessRate() != null
+                    || prev.prevAvgEyeContactRatio() != null);
+            boolean allAlone = !metrics.turnSummaries().isEmpty() && metrics.overallFirstTryAccuracy() >= 100.0
+                    && metrics.videoPromptLevel() == ClinicalMetricsSummary.VideoPromptLevel.INDEPENDENT_1ST;
+            detail = ReportClaimFilter.apply(detail, hasPreviousRecord, allAlone);
             isFallback = execResult.fallback();
             retryRecommended = execResult.fallback();
             elapsedMs = execResult.elapsedMs();
@@ -271,7 +278,7 @@ public class GrowthReportService {
                 .formatted(emotionKo, m.videoAttemptCount(), videoPromptKorean(m.videoPromptLevel()), eyeStr));
         sb.append("아동의 실제 발화는 %s로 확인되었습니다. ".formatted(speechStr));
         if (!m.confusedEmotions().isEmpty()) {
-            sb.append("표정 혼동 경향(%s)이 관찰되었으며, ".formatted(String.join(", ", m.confusedEmotions())));
+            sb.append("표정 혼동 경향(%s)이 관찰되었으며, ".formatted(ReportWords.toKorean(String.join(", ", m.confusedEmotions()))));
         }
         if (m.dominantExpressionCue() != null) {
             sb.append("보완이 필요한 얼굴 단서는 '%s'로 분석되었습니다. ".formatted(m.dominantExpressionCue().koreanHint()));

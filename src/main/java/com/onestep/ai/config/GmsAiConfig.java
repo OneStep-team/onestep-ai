@@ -124,6 +124,10 @@ public class GmsAiConfig {
         if (jsonMode) {
             builder.responseFormat("json_object");
         }
+        // 리포트는 기록을 옮기는 글이라 표현이 흔들리지 않게 낮춘다. 추론 모델은 이 값을 받지 않으므로 gpt-4 계열에만 쓴다.
+        if ("reportModel".equals(beanName) && modelName.startsWith("gpt-4")) {
+            builder.temperature(0.3);
+        }
         return builder.build();
     }
 

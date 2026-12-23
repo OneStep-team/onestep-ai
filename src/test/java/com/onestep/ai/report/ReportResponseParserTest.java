@@ -46,7 +46,24 @@ class ReportResponseParserTest {
                 .isEqualTo("현재 의사소통 수준 2단계를 유지하고 의사소통 수준 3단계는 나중에 봅니다.");
         assertThat(ReportResponseParser.toReaderWords("“슬픔 표정(SAD)이 보였고 무응답(NO_RESPONSE)은 1회였습니다.”"))
                 .isEqualTo("슬픔 표정이 보였고 무응답은 1회였습니다.");
-        assertThat(ReportResponseParser.toReaderWords("HAPPY")).isEqualTo("HAPPY");
+        assertThat(ReportResponseParser.toReaderWords("촉구는 음성 지도(VOICE_COACHED_2ND)였고 목표는 NEUTRAL(차분한) 감정입니다."))
+                .isEqualTo("촉구는 음성 지도였고 목표는 평온(차분한) 감정입니다.");
+    }
+
+    @Test
+    void keepsQuotesPairedInParentScript() {
+        String json = VALID_JSON.replace("친구가 속상해 보이네. 뭐라고 말해줄까?", "“다녀왔어?” 또는 “어서 와!”라고 말해주세요.");
+
+        assertThat(parser.parseAndValidate(json, EmotionType.SAD, "위로하기").orElseThrow().homeMissions().getFirst().parentScriptExample())
+                .isEqualTo("'다녀왔어?' 또는 '어서 와!'라고 말해주세요.");
+    }
+
+    @Test
+    void keepsRecommendedEmotionCode() {
+        String json = VALID_JSON.replace("UNKNOWN_ENUM_VALUE", "NEUTRAL");
+
+        assertThat(parser.parseAndValidate(json, EmotionType.SAD, "위로하기").orElseThrow().nextSessionPlan().recommendedEmotion())
+                .isEqualTo(EmotionType.NEUTRAL);
     }
 
     @Test

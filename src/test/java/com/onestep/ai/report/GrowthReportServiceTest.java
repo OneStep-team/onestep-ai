@@ -253,6 +253,9 @@ class GrowthReportServiceTest {
                 .contains("누적 회기=4")
                 .contains("직전 가정 미션=" + prevMission)
                 .doesNotContain("이전 baseline 없음 (초기 회기)");
+        // 자료에 코드값이 있으면 모델이 보호자 글에 옮겨 적는다. 권장 감정 한 줄만 코드로 준다.
+        assertThat(userPrompt.substring(0, userPrompt.indexOf("[다음 회기 권장 감정]")))
+                .doesNotContainPattern("[A-Z]+_[A-Z]+|HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL|EMOTION|comm_level");
 
         ReportGenerateResponse resp = service.generate(req);
         assertThat(resp.status()).isEqualTo(ReportStatus.DONE);

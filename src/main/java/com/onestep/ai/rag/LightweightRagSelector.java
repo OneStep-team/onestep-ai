@@ -59,9 +59,11 @@ public class LightweightRagSelector {
                     .forEach(doc -> deduplicated.putIfAbsent("ID:" + doc.docId(), doc));
         }
 
+        // 평온은 거절과 뜻이 이어지지 않으므로, 인사·부탁 같은 연습에 거절 자료를 보태지 않는다.
+        boolean supplementByEmotion = emotion != EmotionType.NEUTRAL;
         return deduplicated.values().stream()
                 .filter(doc -> matchesSkill(doc.targetSkill(), canonicalSkill)
-                        || matchesSkill(doc.targetSkill(), fallbackSkill))
+                        || supplementByEmotion && matchesSkill(doc.targetSkill(), fallbackSkill))
                 .sorted(Comparator
                         .comparingInt((RagDocumentInput doc) -> score(doc, placeCode, canonicalSkill, fallbackSkill))
                         .reversed()
