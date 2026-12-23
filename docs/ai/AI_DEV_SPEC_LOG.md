@@ -51,7 +51,7 @@ oneSetp/ (AI 레포 루트 — Java 21 · Spring Boot 4.1.3 · Gradle 9.9.4)
 │   │   ├── rag/                       # RagDocumentInput, DefaultRagCatalog, LightweightRagSelector
 │   │   ├── topic/                     # TopicCandidate, ChildProfileContext, TopicRecommendationEngine, TopicPromptSummarizerService, TopicController
 │   │   ├── dialogue/                  # SessionDraftCache(TTL 60분), DialoguePromptBuilder, DialogueDraftValidator, DialogueSessionService, DialogueController
-│   │   ├── videoletter/               # CoachingAudioCache(0ms 음성 캐시), WhisperSttClient, OpenAiTtsClient, VideoLetterService, VideoLetterSessionTracker, VideoLetterController
+│   │   ├── videoletter/               # CoachingAudioCache(0ms 음성 캐시), WhisperSttClient, TypecastTtsClient, VideoLetterService, VideoLetterSessionTracker, VideoLetterController
 │   │   ├── report/                    # ClinicalMetricsAnalyzer, ReportPromptBuilder, ReportResponseParser, ReportMarkdownFormatter, GrowthReportService, ReportController
 │   │   └── client/                    # AiResilientExecutor (10초/60초 타임아웃+재시도+Fallback), AiHealthController
 │   └── resources/
@@ -605,14 +605,13 @@ CREATE TABLE child_learning_profiles (
 | `AI_EVAL_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 영상편지 공감 발화 Tier-2 판정 모델 (`16 Credit`, `jsonMode=true`, 6단계 실측 평균 `1.74s` 확정) |
 | `AI_REPORT_MODEL` | AI 서버 | 선택 | `gpt-4.1` | 비동기 AI 성장 리포트 모델 (`16 Credit`, `jsonMode=true`, `gpt-6-astra` 대비 6.2배 비용 절감 및 17.6s 응답) |
 | `AI_STT_MODEL` | AI 서버 | 선택 | `whisper-1` | 영상편지 음성 인식(STT) 모델 |
-| `AI_TTS_MODEL` | AI 서버 | 선택 | `gpt-4o-mini-tts` | 영상편지 음성 코칭(TTS) 폴백 모델 (`20 Credit`, Typecast 미설정·실패 시 사용) |
-| `TYPECAST_API_KEY` | AI 서버 | 선택 | 빈 값(OpenAI 폴백) | Typecast TTS 인증 키 (`.env`에만 저장, Git 미커밋) |
+| `TYPECAST_API_KEY` | AI 서버 | 선택 | 빈 값(음성 없이 텍스트만) | Typecast TTS 인증 키 (`.env`에만 저장, Git 미커밋) |
 | `TYPECAST_BASE_URL` | AI 서버 | 선택 | `https://api.typecast.ai` | Typecast API Base URL |
 | `TYPECAST_MODEL` | AI 서버 | 선택 | `ssfm-v30` | Typecast TTS 모델 |
 | `TYPECAST_LANGUAGE` | AI 서버 | 선택 | `kor` | Typecast TTS 언어 |
-| `TYPECAST_VOICE_DEFAULT` / `MINSU` / `JIYU` | AI 서버 | 선택 | `.env.example` 기본값 | NPC별 아동 보이스 ID 라우팅 |
+| `TYPECAST_VOICE_DEFAULT` / `MINSU` / `JIYU` | AI 서버 | 선택 | `.env.example` 기본값 | 영상통화 안내 / 민수 피드백 / 지유 피드백 보이스 ID |
 | `TYPECAST_VOLUME` / `AUDIO_PITCH` / `AUDIO_TEMPO` | AI 서버 | 선택 | `100` / `0` / `0.95` | Typecast 출력 음량·피치·속도 |
-| `TYPECAST_TIMEOUT_SECONDS` | AI 서버 | 선택 | `6` | Typecast HTTP 타임아웃(초) |
+| `TYPECAST_TIMEOUT_SECONDS` | AI 서버 | 선택 | `6` | Typecast 요청 1건 타임아웃(초, 동시 2건 순서 대기 최대 10초는 별도) |
 | `AI_TIMEOUT_SECONDS` | AI 서버 | 선택 | `10` | 실시간 대화·판정 LLM 호출 타임아웃(`NF1308` 10초 초과 시 Fallback) |
 | `AI_REPORT_TIMEOUT_SECONDS` | AI 서버 | 선택 | `60` | 비동기 AI 성장 리포트 생성 전용 타임아웃(초) |
 | `AI_MOCK_ENABLED` | AI 서버 | 선택 | `false` | `true` 시 실제 API 호출 없이 Mock 응답 반환 (테스트용) |
@@ -675,3 +674,34 @@ CREATE TABLE child_learning_profiles (
   - `TopicRecommendationEngine`: `lastEmotion` 가중치 `0.0` 제외 및 `lastSkill` 연속 중복 제외(풀 > 1), `pickWeightedIndex` 0 가중치 스킵 보강. `DialoguePromptBuilder`: `turns[0]`에 감정 단어 직접 노출 없는 짧은 상황·장소 단서 1개 포함 지시.
   - **최신 검증 결과 (2026-12-21)**: Java **120/120 PASS** (29 스위트, 총 125건 중 라이브 5 skipped), Node **18/18 PASS**. 라이브 확인: `dialogue/sessions/draft` 2연속 `isFallback=false`(감정·제목·기술 모두 상이), `coaching-pack` 8종 MP3, `prepare`/`evaluate` 성공·실패 분기, `reports/generate` `gpt-4.1` `DONE`(`7.9s`).
   - **FE/BE 후속 전달 필요**: ① `onestep-web/src/mediapipe/client/` 복사본이 `af6c000`에 머물러 있어 최신 `mediapipe-client/src/*` 재복사 및 `getCoachingPack`/`liveVoiceCoaching` 연동 필요, ② BE `ReportRequestFactory`에서 실패 리포트 재생성 대비 DB `video_letter_attempts` 전달 보강 권장.
+
+---
+
+## 12. TTS 단일화 · 안내/피드백 음성 분리 (2026-12-23)
+
+- **기본 TTS(`gpt-4o-mini-tts`) 제거**: `OpenAiTtsClient`, `AI_TTS_MODEL`, `GmsAiProperties.ttsModel` 삭제. 10절까지의 OpenAI 폴백 설명은 더 이상 유효하지 않다. Typecast 미설정·실패 시 다른 음성으로 바꾸지 않고 `audioBase64=null`(텍스트만)을 반환하며, 실패한 결과는 캐시하지 않는다. `GET /api/ai/health`의 `models.tts`는 미설정 시 `"unconfigured"`.
+- **브라우저 내장 음성(`speechSynthesis`) 제거**: `mediapipe-client`의 `fallbackToSpeechSynthesis` 옵션 삭제. 음성이 없는 클립은 건너뛴다.
+- **음성 역할**:
+
+| 보이스 | 사용하는 음성 |
+| :--- | :--- |
+| `TYPECAST_VOICE_DEFAULT` (영상통화 안내) | 얼굴 미검출(`NO_FACE`)·무응답(`NO_RESPONSE`) 안내, 얼굴 위치 안내(`FACE_NOT_VISIBLE`) |
+| `TYPECAST_VOICE_MINSU` / `TYPECAST_VOICE_JIYU` (NPC 피드백) | NPC 인사, 표정 코칭 5종, 칭찬 브릿지 2종, 다시 말하기 유도, 말하기 힌트, 성공 축하 |
+
+- **순서 대기 시간 분리**: 동시 요청 2건 제한에서 기다리는 시간(최대 10초)을 요청 타임아웃(`TYPECAST_TIMEOUT_SECONDS`)과 따로 센다. 코칭 팩 8종을 한꺼번에 만들 때 뒤쪽 클립이 대기만 하다 실패하던 것을 막는다.
+- **FE 연동**: `onestep-web`이 영상편지 준비 화면에서 `GET /api/game/sessions/{id}/coaching-pack`을 미리 받아 `setCoachingPack`으로 넘긴다.
+- **대화 전환 대기 단축**: `dialogueTransitionDelayMs` L1/L2/L3를 `6.0/4.5/3.5초`에서 `3.5/2.5/2.0초`로 변경 (AI·BE·FE 동일 값, 음성 감지 타이밍은 그대로).
+- **대화 시작 단축 (1턴 우선 생성)**: `POST /dialogue/sessions/draft`가 4턴 전체 대신 주제+1턴만 만들어 바로 응답하고, 2~4턴은 백그라운드(최대 12초, 재시도 2회)로 만들어 `SessionDraftCache.fullDraft`를 채운다. `next-turn`은 아직 준비 전이면 최대 8초 기다리고, 끝내 실패하면 같은 주제의 예비 대사로 잇는다. API 요청·응답 형식은 그대로다. 세션당 `gpt-4.1` 호출은 1회에서 2회로 늘었다.
+
+---
+
+## 13. AI 파이프라인 점검과 수정 (2026-12-23)
+
+- **수준별 문장**: L1/L2/L3 대사 상한 42/60/95자(L3는 30자 이상), 선택지 상한 3/5/9어절(L3는 3어절 이상). 수준별 지시문을 따로 준다.
+- **정답·오답 검사 (`TurnContentRules`)**: 1턴 선택지는 감정 낱말이 있어야 하고 다른 감정이면 교정한다. 3턴은 훈계가 정답이거나 공감·정중한 거절이 오답인 응답을 버린다. 다듬기(refine) 결과가 질문이나 상황을 바꾸면 원문을 쓴다.
+- **RAG**: 기술 이름이 달라도 같은 뜻이면 연결한다(`SKILL_ALIASES`). "감정 공감"·"감정 표현"처럼 감정에 따라 뜻이 갈리는 이름은 회기 감정을 따른다. 기본 자료에 인사하기·부탁하기를 더해 14종. 대화 생성에는 [가정 연계 활동]을 넣지 않는다.
+- **기본 대화**: BE가 의사소통 수준별 기본 대화(L1·L3 파일, L2 DB)를 보낸다.
+- **영상편지 말 판정**: 무시·탓하는 말은 공감 낱말이 있어도 바로 통과시키지 않는다. "괜찮아?", "힘내" 같은 짧은 안부·응원은 바로 인정한다.
+- **리포트**: 관찰 기록이 하나도 없으면 모델을 부르지 않고 "평가하지 않았다"고 쓴다. 대화나 영상편지 중 하지 않은 쪽은 정해진 문장으로 덮어쓴다. 스스로 해내지 못한 감정은 다음 회기에도 같은 감정을 권한다. 내부 코드값은 우리말로 바꾼다.
+- **표정 인식**: 평소 얼굴 표본을 말하기 전 NPC 음성 중에도 최대 90장 모으고 하위 30% 값을 기준으로 삼는다. 생김새에 가까운 부위(눈썹·눈 찡그림·입꼬리 등)는 기준의 90%, 나머지는 55%를 빼고 남은 폭으로 나눈다. 말하는 중에는 벌어진 입 때문에 슬픔 점수를 깎는 폭을 줄인다. 목표 감정이 1위와 0.05 이내면 인정한다.
+- **아직 확인하지 못한 것**: `NF1304`(감정별 20회, 70% 이상)는 실제 사람으로 재지 않았다. `mediapipe-client/tools/measure.html`로 재야 한다. 음성 인식은 합성 음성으로만 확인했다. BE가 약한 기술(`weakestTargetSkill`)을 보내지 않아 그 가중치는 쓰이지 않는다.

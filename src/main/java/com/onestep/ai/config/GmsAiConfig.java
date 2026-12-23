@@ -78,16 +78,13 @@ public class GmsAiConfig {
         if (typecastProps.isApiKeyConfigured()) {
             configured.defaultHeader("X-API-KEY", typecastProps.apiKey());
         }
-        if (typecastProps.isConfigured()) {
-            log.info("[AI Init] typecastRestClient -> 활성화 (model={}, defaultVoice={}, minsuVoice={}, jiyuVoice={})",
-                    typecastProps.model(),
-                    typecastProps.defaultVoiceId() != null && !typecastProps.defaultVoiceId().isBlank(),
-                    typecastProps.minsuVoiceId() != null && !typecastProps.minsuVoiceId().isBlank(),
-                    typecastProps.jiyuVoiceId() != null && !typecastProps.jiyuVoiceId().isBlank());
-        } else if (typecastProps.isApiKeyConfigured()) {
-            log.warn("[AI Init] typecastRestClient -> TYPECAST_API_KEY는 설정되었으나 보이스 ID가 비어 있어 OpenAI TTS 폴백 사용. TYPECAST_VOICE_DEFAULT(또는 MINSU/JIYU)를 설정해 주세요.");
+        if (!typecastProps.isApiKeyConfigured()) {
+            log.warn("[AI Init] typecastRestClient -> TYPECAST_API_KEY 미설정: 음성 없이 텍스트만 제공합니다.");
+        } else if (!typecastProps.hasAllVoices()) {
+            log.warn("[AI Init] typecastRestClient -> 비어 있는 보이스 ID가 있습니다. TYPECAST_VOICE_DEFAULT(안내)/MINSU/JIYU를 모두 설정해 주세요. ({})",
+                    typecastProps);
         } else {
-            log.info("[AI Init] typecastRestClient -> 미설정 (OpenAI TTS 폴백 사용)");
+            log.info("[AI Init] typecastRestClient -> 활성화 (model={}, 안내·민수·지유 보이스 설정됨)", typecastProps.model());
         }
         return configured.build();
     }

@@ -41,7 +41,7 @@ class GrowthReportServiceTest {
 
     private GrowthReportService createService(boolean mockEnabled, String apiKey, ChatModel reportModel) {
         GmsAiProperties props = new GmsAiProperties(
-                apiKey, null, null, null, null, "gpt-4.1", null, null, 10, 5, mockEnabled, false
+                apiKey, null, null, null, null, "gpt-4.1", null, 10, 5, mockEnabled, false
         );
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
         JsonMapper mapper = JsonMapper.builder().build();
@@ -183,6 +183,26 @@ class GrowthReportServiceTest {
         assertThat(resp.detail().expressiveNonverbalAnalysis()).contains("쉬어 갔습니다");
         assertThat(resp.summary()).contains("미진행").contains("쉬어 갔습니다");
         assertThat(resp.homeMission()).contains("가정연계");
+    }
+
+    @Test
+    void doesNotCallModelOrPraiseWhenNothingWasObserved() {
+        ChatModel reportModel = mock(ChatModel.class);
+        GrowthReportService service = createService(false, "dummy-key", reportModel);
+        ReportGenerateRequest empty = new ReportGenerateRequest(
+                1003L, SessionStatus.CHAT, PlaceCode.PLAYGROUND, "민수", 1L, "미끄럼틀 새치기", "친구가 끼어든 상황",
+                EmotionType.ANGRY, "차례 지키기", null, false, 60, null,
+                List.of(), List.of(), List.of(), null, List.of());
+
+        ReportGenerateResponse resp = service.generate(empty);
+
+        verify(reportModel, times(0)).chat(any(ChatMessage[].class));
+        assertThat(resp.isFallback()).isFalse();
+        assertThat(resp.detail().parentStrengthSummary()).contains("첫 질문에 답하기 전에");
+        assertThat(resp.detail().receptiveCognitiveAnalysis()).contains("평가하지 않았습니다");
+        assertThat(resp.detail().counselorClinicalImpression()).contains("소견을 내지 않습니다");
+        assertThat(resp.detail().nextSessionPlan().recommendedEmotion()).isEqualTo(EmotionType.ANGRY);
+        assertThat(resp.summary()).doesNotContain("INDEPENDENT", "NOT_COMPLETED", "ANGRY");
     }
 
     @Test

@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -34,15 +35,20 @@ public class VideoLetterService {
     private static final Logger log = LoggerFactory.getLogger(VideoLetterService.class);
     private static final Map<EmotionType, List<String>> EMPATHY_KEYWORDS = Map.of(
             EmotionType.HAPPY, List.of("축하", "기뻐", "기쁘", "좋겠", "잘됐", "멋지", "행복", "신나", "재밌", "즐거", "맛있", "반가", "다행"),
-            EmotionType.SAD, List.of("속상", "힘내", "위로", "슬퍼", "슬프", "아쉽", "안아", "울지", "도와줄", "도와주", "걱정", "토닥"),
-            EmotionType.ANGRY, List.of("속상", "차례", "새치기", "화났", "화나", "사과해", "사과하", "줄서", "기다려", "양보"),
-            EmotionType.SURPRISED, List.of("놀랐", "놀라", "깜짝", "신기", "다쳤", "다치", "조심해", "조심하"),
+            EmotionType.SAD, List.of("속상", "힘내", "위로", "슬퍼", "슬프", "아쉽", "안아", "울지", "도와줄", "도와주", "걱정", "토닥", "괜찮아"),
+            EmotionType.ANGRY, List.of("속상", "화났", "화나", "억울", "사과해", "사과하", "괜찮아", "힘내", "네편", "니편", "도와줄"),
+            EmotionType.SURPRISED, List.of("놀랐", "놀라", "깜짝", "신기", "다쳤", "다치", "조심해", "조심하", "괜찮아"),
             EmotionType.NEUTRAL, List.of("천천히", "잠깐쉬", "쉬었다", "쉬자", "기다릴", "기다려", "다음에같이", "물마시")
     );
     private static final List<String> NEGATION_OR_REFUSAL_SPACED = List.of("안 ", "못 ");
     private static final List<String> NEGATION_OR_REFUSAL_COMPACT = List.of(
             "싫어", "싫다", "별로", "모르겠", "몰라", "안해", "안할", "안돼", "안되",
             "그만할", "재미없", "재밌지않", "기쁘지않", "좋지않"
+    );
+    /** 공감 낱말이 들어 있어도 무시하거나 탓하는 말. 낱말만 보고 통과시키지 않고 문맥 판정으로 넘긴다. */
+    private static final Pattern DISMISSIVE_OR_BLAMING = Pattern.compile(
+            "상관없|나는?괜찮|난괜찮|말든|어쩌라|관심없|신경안|신경쓰지|귀찮|바보|멍청|저리가|웃기|네잘못|니잘못|너잘못|너때문|니탓|네탓"
+                    + "|(네가|니가|너가|너는|넌).{0,8}(했잖|새치기|잘못|때문|그랬|사과)"
     );
     private static final Set<String> GUIDED_STOP_WORDS = Set.of(
             "나도", "내가", "정말", "많이", "잠깐", "같이", "오늘", "우리", "진짜", "너무", "아주", "그냥", "여기", "저기"
@@ -113,7 +119,7 @@ public class VideoLetterService {
         // 1) NO_FACE / NO_RESPONSE 예외 선처리 (F1329) — ERD v5 규약에 맞춰 미판정 항목은 null 유지
         if (req.exceptionType() == ExceptionType.NO_FACE) {
             return buildAndRecordExceptionResponse(
-                    req, scenario, topicTitle, scenario.modelAnswerSpeech(),
+                    req, topicTitle, scenario.modelAnswerSpeech(),
                     clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
                     ExceptionType.NO_FACE, VideoLetterFailureReason.NO_FACE, null,
                     "얼굴이 화면에 잘 안 보여! 화면 가운데로 조금만 와서 다시 해 볼까?",
@@ -132,7 +138,7 @@ public class VideoLetterService {
                     ? "목소리가 조금 작아서 잘 안 들렸어. 조금만 더 크게 말해 줄래?"
                     : "아직 목소리가 들리지 않았어. 편하게 한 문장만 말해 줄래?";
             return buildAndRecordExceptionResponse(
-                    req, scenario, topicTitle, scenario.modelAnswerSpeech(),
+                    req, topicTitle, scenario.modelAnswerSpeech(),
                     clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
                     ExceptionType.NO_RESPONSE, VideoLetterFailureReason.NO_RESPONSE,
                     noRespExprOk,
@@ -161,7 +167,7 @@ public class VideoLetterService {
                     ? "목소리가 조금 작아서 잘 안 들렸어. 조금만 더 크게 말해 줄래?"
                     : "목소리가 작아서 잘 안 들렸어. 조금 더 가까이에서 말해 줄래?";
             return buildAndRecordExceptionResponse(
-                    req, scenario, topicTitle, scenario.modelAnswerSpeech(),
+                    req, topicTitle, scenario.modelAnswerSpeech(),
                     clampedConfidence, clampedPeakConfidence, clampedTargetMatchRatio, clampedEyeContact, clampedFacePresence,
                     ExceptionType.NO_RESPONSE, VideoLetterFailureReason.NO_RESPONSE,
                     emptySpeechExprOk,
@@ -455,7 +461,6 @@ public class VideoLetterService {
 
     private VideoLetterEvaluateResponse buildAndRecordExceptionResponse(
             VideoLetterEvaluateRequest req,
-            CoachingAudioCache.ScenarioAudioBundle scenario,
             String topicTitle,
             String modelSpeech,
             Double clampedConfidence,
@@ -487,8 +492,7 @@ public class VideoLetterService {
                 exceptionAudioKey,
                 exceptionAudioKind,
                 npcReaction,
-                Boolean.TRUE.equals(req.includeTtsAudio()),
-                scenario.npcName()
+                Boolean.TRUE.equals(req.includeTtsAudio())
         );
         String primaryAudioBase64 = (guideClip.audioBase64() != null && !guideClip.audioBase64().isBlank())
                 ? guideClip.audioBase64()
@@ -568,7 +572,8 @@ public class VideoLetterService {
         }
 
         boolean hasNegationOrRefusal = NEGATION_OR_REFUSAL_SPACED.stream().anyMatch(normalizedSpaced::contains)
-                || NEGATION_OR_REFUSAL_COMPACT.stream().anyMatch(compact::contains);
+                || NEGATION_OR_REFUSAL_COMPACT.stream().anyMatch(compact::contains)
+                || DISMISSIVE_OR_BLAMING.matcher(compact).find();
 
         if (!hasNegationOrRefusal) {
             List<String> keywords = EMPATHY_KEYWORDS.getOrDefault(targetEmotion, List.of());

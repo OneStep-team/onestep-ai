@@ -16,8 +16,8 @@ flowchart LR
   FE["FE (Vue 3) + mediapipe-client<br/>카메라·음성 Edge 분석 (원본영상 미전송 NF1305)"]
   BE["BE Spring Boot (:8080)<br/>MySQL(Flyway V1~V10, 13테이블) 전담"]
   AI["AI Spring Boot (:8081)<br/>com.onestep.ai (DB 없음, HTTP+Caffeine 캐시)"]
-  GMS["SSAFY GMS OpenAI API<br/>gpt-4.1 · gpt-6-luna · whisper-1 (TTS 폴백)"]
-  TC["Typecast TTS (기본)<br/>ssfm-v30 (NPC/5감정 프리셋)"]
+  GMS["SSAFY GMS OpenAI API<br/>gpt-4.1 · gpt-6-luna · whisper-1"]
+  TC["Typecast TTS<br/>ssfm-v30 (안내·민수·지유 보이스, 5감정 프리셋)"]
 
   FE -- "표정·눈맞춤 수치 + 녹음 오디오(WebM)" --> BE
   BE -- "JSON / Multipart HTTP (/api/ai/...)" --> AI
@@ -49,7 +49,7 @@ oneSetp/
 │   ├── rag/                           # RagDocumentInput, DefaultRagCatalog(12건 [대화]+[가정]), LightweightRagSelector
 │   ├── topic/                         # TopicRecommendationEngine, TopicPromptSummarizerService(SafetyInputGuardrail 연동), TopicController
 │   ├── dialogue/                      # SessionDraftCache(60분 TTL), DialogueSessionService, DialogueController 등
-│   ├── videoletter/                   # CoachingAudioCache, WhisperSttClient, TypecastTtsClient, OpenAiTtsClient(폴백), VideoLetterService 등
+│   ├── videoletter/                   # CoachingAudioCache, WhisperSttClient, TypecastTtsClient, VideoLetterService 등
 │   ├── report/                        # ClinicalMetricsAnalyzer, ReportPromptBuilder, GrowthReportService, ReportController 등
 │   └── client/                        # AiResilientExecutor(10s/60s 타임아웃+1회 재시도+Fallback), AiHealthController
 ├── src/test/java/com/onestep/ai/      # 단위·HTTP·전주기 E2E (Java 120/120 PASS, 라이브 5 skipped)
@@ -69,12 +69,12 @@ oneSetp/
 | **영상편지 공감 발화 판정** (`F1326`) | `AI_EVAL_MODEL` | **`gpt-4.1`** (`16cr`) | `jsonMode=true`, `10s` | 초압축 2필드 JSON 기준 평균 **`1.74s`**(`gpt-4o-mini` 2.29s, `gpt-6-luna` 2.59s보다 빠르고 정확). 단, 75% 수준의 명확한 공감 표현은 `Tier-1` `0ms` 규칙으로 우선 처리해 크레딧 절약 |
 | **AI 성장 리포트 생성** (`F1314`) | `AI_REPORT_MODEL` | **`gpt-4.1`** (`16cr`) | `jsonMode=true`, `60s` | 3모델 실측 비교(`gpt-4.1` 17.6s vs `gpt-6-astra` 41.3s/100cr) 후 팀 30,000 Credit 예산 효율·속도 2.3배 단축을 위해 `gpt-4.1`(`16cr`)으로 최종 확정 |
 | **영상편지 음성 인식(STT)** (`F1325`) | `AI_STT_MODEL` | **`whisper-1`** (`5cr`) | `RestClient`, `10s`, `temperature=0`, `verbose_json` | 아동의 짧고 불명확한 한국어 발화 지원. 디스크 미저장 메모리 전송(`NF1305`) + 무음/유튜브 환각/부분 프롬프트 에코 필터링, 외부 API 실패(`503`)와 `NO_RESPONSE` 분리 |
-| **영상편지 친절 음성 코칭(TTS)** | `TYPECAST_MODEL` / `AI_TTS_MODEL` | **`typecast:ssfm-v30`** (기본) / **`gpt-4o-mini-tts`** (폴백, `20cr`) | NPC/5감정 보이스 + 인사/축하 캐시 + 힌트 지연 합성 | Typecast `ssfm-v30` 아동 보이스·5감정 프리셋 연동(미설정·장애 시 OpenAI 자동 폴백). 말하기 힌트는 2차 실패 시에만 지연 합성 |
+| **영상편지 친절 음성 코칭(TTS)** | `TYPECAST_MODEL` | **`typecast:ssfm-v30`** | NPC/5감정 보이스 + 인사/축하 캐시 + 힌트 지연 합성 | Typecast `ssfm-v30` 아동 보이스·5감정 프리셋 연동(영상통화 안내=`TYPECAST_VOICE_DEFAULT`, 민수·지유 피드백=각자 보이스, 미설정·장애 시 텍스트만 제공). 말하기 힌트는 2차 실패 시에만 지연 합성 |
 
 ### 2.2 핵심 AI 아키텍처 5대 설계 전략
 1. **방안 D — Draft-First + 오답 이벤트 선제 백그라운드 리파인 (`F1310`)**:
    - *문제*: 순수 턴제 LLM 호출 시 매 턴 정답 클릭 후 `1.5~3초` 지연 및 중간 턴 타임아웃 단절 위험 발생; 단순 일괄 생성은 아동의 오답 맥락을 다음 턴에 반영 못 함.
-   - *해결*: 세션 시작 시 `gpt-4.1`로 4턴 초안을 `SessionDraftCache`(TTL 60분)에 확정해 두고, 아동이 오답/`'잘 모르겠어'`를 눌러 힌트를 읽는 동안 백그라운드(`gpt-6-luna`)로 다음 턴 도입부만 리파인. 정답 후 칭찬 애니메이션(`comm_level`별 6.0s/4.5s/3.5s)이 끝나면 **추가 대기 `0ms`**, 중간 단절 **`0%`**로 다음 턴에 진입하며, BE는 실제 노출 턴만 `chat_turns`에 저장.
+   - *해결*: 세션 시작 시 `gpt-4.1`로 1턴만 먼저 만들어 바로 시작하고 2~4턴은 백그라운드로 만들어 `SessionDraftCache`(TTL 60분)에 채워 두며, 아동이 오답/`'잘 모르겠어'`를 눌러 힌트를 읽는 동안 백그라운드(`gpt-6-luna`)로 다음 턴 도입부만 리파인. 정답 후 칭찬 애니메이션(`comm_level`별 3.5s/2.5s/2.0s)이 끝나면 **추가 대기 `0ms`**, 중간 단절 **`0%`**로 다음 턴에 진입하며, BE는 실제 노출 턴만 `chat_turns`에 저장.
 2. **경량 메타데이터·규칙 기반 RAG (`LightweightRagSelector`, `F1310`/`F1314`)**:
    - 팀 유즈케이스·ERD v5(`rag_documents`) 명세에 맞춰 외부 Vector DB 없이 **`1순위: 장소+목표기술(100점) > 2순위: 공통+목표기술(70점) > 3순위: 동일 장소/감정 보충(40+35점)`** 규칙으로 상위 2~3건을 `0ms`·`0cr`로 선별 주입 (BE 미전달 시 내장 `DefaultRagCatalog` 12건 자동 사용).
 3. **2계층 위험 발화 사전 차단 (`SafetyGuardService` + `SafetyInputGuardrail`, `F1330`)**:
@@ -96,7 +96,7 @@ oneSetp/
 | `F1310` | 짧은 대화 생성·진행 (고정 4턴·1~3단계·힌트) | `DialogueSessionService`, `DialogueDraftValidator`, `FallbackContentLoader`, `ChildLevelTimings`, `SessionDraftCache` | **자동·실서버 검증 PASS** | `generateTopic=true` 동시 생성·직전 감정/기술 제외·선택지 셔플·1턴 상황 단서 포함(`Java 120/120` PASS) |
 | `F1314` | AI 성장 리포트 생성 (비동기·재생성·가정미션) | `ClinicalMetricsAnalyzer`, `GrowthReportService`, `ReportController` | **자동·실서버 검증 PASS** | 단위/HTTP/`gpt-4.1` 라이브(`7.9s`~`17.6s`, `detail` JSON 8영역 + 가정 미션 2건) PASS |
 | `F1324` | AI 연습 콘텐츠 생성 (JSON 검증·1회 재시도·Fallback) | `DialogueDraftValidator`, `AiResilientExecutor`, `FallbackContentLoader` | **자동 검증 PASS** | `DialogueDraftValidatorTest`, `FallbackContentLoaderTest`, `AiResilientExecutorTest` PASS |
-| `F1325~F1326` | 영상편지 표정+말 통합 판정·음성 코칭·모범답안 | `VideoLetterService`, `CoachingAudioCache`, `WhisperSttClient`, `TypecastTtsClient`, `OpenAiTtsClient` | **자동·실서버 검증 PASS** | 1차 비스포일러 / 2차 모범답안·환각 필터·성공 문구 중복 제거·예외 안내 음성 포함 PASS |
+| `F1325~F1326` | 영상편지 표정+말 통합 판정·음성 코칭·모범답안 | `VideoLetterService`, `CoachingAudioCache`, `WhisperSttClient`, `TypecastTtsClient` | **자동·실서버 검증 PASS** | 1차 비스포일러 / 2차 모범답안·환각 필터·성공 문구 중복 제거·예외 안내 음성 포함 PASS |
 | `F1327~F1328` | 5감정 표정 인식·홍채 눈맞춤 비율(0~100%) | `mediapipe-client` (`emotionClassifier.js`, `eyeContactTracker.js`) | **알고리즘/단위 PASS** | Node **18/18 PASS** *(FE 최신 복사 및 실웹캠 5감정 × 20장 정확도 측정 필요)* |
 | `F1329` | 영상편지 예외 처리 (`NO_FACE`, `NO_RESPONSE`) | `eyeContactTracker.js`, `voiceActivityDetector.js`, `VideoLetterService` | **자동 검증 PASS** | `null` 규약 및 `NO_RESPONSE` 오답 미산입 + 모범 답안·격려 안내 음성 반환 PASS |
 | `F1330` | 위험 발화 사전 차단·안정화 문구·알림 신호 | `SafetyGuardService`, `SafetyInputGuardrail`, `SafetyController` | **자동 검증 PASS** | `SafetyDataset30Test`(위험 30/30, 오탐 0/15), 어미 변형 보강, `SafetyInputGuardrailTest` PASS |
@@ -132,7 +132,7 @@ oneSetp/
 
 - **패키지 위치**: `mediapipe-client/` (FE `src/ai/` 또는 `src/mediapipe/client/`로 복사, `@mediapipe/tasks-vision ^0.10.18` 필요)
 - **화면별 연동 요약**:
-  - **`SCR-SES-001` (짧은 대화)**: `nextTurn`을 미리 받아 두므로 정답 시 `recommendedTransitionDelayMs`(L1 `6.0s` / L2 `4.5s` / L3 `3.5s`) 동안 칭찬 애니메이션 재생 후 `0ms` 대기 전환. 선택 클릭까지 걸린 `responseLatencyMs`를 `/refine`·`/next-turn`에 함께 전송 권장.
+  - **`SCR-SES-001` (짧은 대화)**: `nextTurn`을 미리 받아 두므로 정답 시 `recommendedTransitionDelayMs`(L1 `3.5s` / L2 `2.5s` / L3 `2.0s`) 동안 칭찬 애니메이션 재생 후 `0ms` 대기 전환. 선택 클릭까지 걸린 `responseLatencyMs`를 `/refine`·`/next-turn`에 함께 전송 권장.
   - **`SCR-SES-002` (전환 예고)**: **아동이 수락/거절 버튼을 누르기 전까지 화면 고정 (자동 전환 미적용)**. 대기 중 `preloadFaceLandmarker()` + BE `POST /prepare` + `GET /coaching-pack?npcName=` 호출.
   - **`SCR-SES-003` (영상편지)**: 진입 즉시 `greetingAudioBase64` 자동 재생 후 `startHandsFreeSession({ continuous: true })` 실행. NPC 음성 재생 중 VAD 자동 정지, 발화 후 침묵 종료 시 `onAutoSpeechEnded({ metrics, audioBlob, audioFilename })`로 `/evaluate-audio` 호출 → `feedbackAudios[]`를 `playFeedbackAudioSequence(clips, 0.45)`(볼륨 **50% 이하 강제**, `NF1307`)로 재생. `attemptNo`는 무응답·미인식 포함 순번(`INT`)이므로 종료 여부는 BE 응답 **`finished`**로만 판정.
   - **`SCR-GRD-001` (보호자 대시보드)**: `guardian_reports.status`(`GENERATING`/`DONE`/`FAILED`)에 따라 로딩·완료 보고서·다시 생성 버튼 표시.
@@ -140,9 +140,9 @@ oneSetp/
 
 | `comm_level` | 대화 칭찬 전환 | VAD 침묵 종료 | 무응답 예외(`NO_RESPONSE`) | 발화 직전 표정 버퍼 | 최소 발화 인정 |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| `1` (단어·그림) | `6,000ms` | `4,500ms` | `15,000ms` | `2,000ms` | `200ms` |
-| `2` (짧은 문장) | `4,500ms` | `3,500ms` | `12,000ms` | `2,000ms` | `200ms` |
-| `3` (대화·설명) | `3,500ms` | `3,000ms` | `10,000ms` | `2,000ms` | `200ms` |
+| `1` (단어·그림) | `3,500ms` | `4,500ms` | `15,000ms` | `2,000ms` | `200ms` |
+| `2` (짧은 문장) | `2,500ms` | `3,500ms` | `12,000ms` | `2,000ms` | `200ms` |
+| `3` (대화·설명) | `2,000ms` | `3,000ms` | `10,000ms` | `2,000ms` | `200ms` |
 
 ---
 
@@ -161,7 +161,7 @@ oneSetp/
 ## 7. 환경변수 · 실행 · 최종 검수 결과
 
 ### 7.1 환경변수 (`.env.example` / `application.yml` 1:1 일치, 키 원문 Git 미커밋)
-`AI_SERVER_PORT`(`8081`), `AI_SERVER_ADDRESS`(`127.0.0.1`), `AI_INTERNAL_API_KEY`(선택, `X-AI-INTERNAL-KEY`), `GMS_API_KEY`, `GMS_OPENAI_BASE_URL`(`https://gms.ssafy.io/gmsapi/api.openai.com/v1`), `AI_CHAT_MODEL`(`gpt-4.1`), `AI_FAST_MODEL`(`gpt-6-luna`), `AI_EVAL_MODEL`(`gpt-4.1`), `AI_REPORT_MODEL`(`gpt-4.1`), `AI_STT_MODEL`(`whisper-1`), `AI_TTS_MODEL`(`gpt-4o-mini-tts`, Typecast 폴백), `AI_TIMEOUT_SECONDS`(`10`), `AI_REPORT_TIMEOUT_SECONDS`(`60`), `AI_MOCK_ENABLED`(`false`), `AI_LOG_REQUESTS`(`false`), `TYPECAST_API_KEY`, `TYPECAST_BASE_URL`(`https://api.typecast.ai`), `TYPECAST_MODEL`(`ssfm-v30`), `TYPECAST_LANGUAGE`(`kor`), `TYPECAST_VOICE_DEFAULT`, `TYPECAST_VOICE_MINSU`, `TYPECAST_VOICE_JIYU`, `TYPECAST_VOLUME`(`100`), `TYPECAST_AUDIO_PITCH`(`0`), `TYPECAST_AUDIO_TEMPO`(`0.95`), `TYPECAST_TIMEOUT_SECONDS`(`6`).
+`AI_SERVER_PORT`(`8081`), `AI_SERVER_ADDRESS`(`127.0.0.1`), `AI_INTERNAL_API_KEY`(선택, `X-AI-INTERNAL-KEY`), `GMS_API_KEY`, `GMS_OPENAI_BASE_URL`(`https://gms.ssafy.io/gmsapi/api.openai.com/v1`), `AI_CHAT_MODEL`(`gpt-4.1`), `AI_FAST_MODEL`(`gpt-6-luna`), `AI_EVAL_MODEL`(`gpt-4.1`), `AI_REPORT_MODEL`(`gpt-4.1`), `AI_STT_MODEL`(`whisper-1`), `AI_TIMEOUT_SECONDS`(`10`), `AI_REPORT_TIMEOUT_SECONDS`(`60`), `AI_MOCK_ENABLED`(`false`), `AI_LOG_REQUESTS`(`false`), `TYPECAST_API_KEY`, `TYPECAST_BASE_URL`(`https://api.typecast.ai`), `TYPECAST_MODEL`(`ssfm-v30`), `TYPECAST_LANGUAGE`(`kor`), `TYPECAST_VOICE_DEFAULT`(영상통화 안내), `TYPECAST_VOICE_MINSU`(민수 피드백), `TYPECAST_VOICE_JIYU`(지유 피드백), `TYPECAST_VOLUME`(`100`), `TYPECAST_AUDIO_PITCH`(`0`), `TYPECAST_AUDIO_TEMPO`(`0.95`), `TYPECAST_TIMEOUT_SECONDS`(`6`).
 
 ### 7.2 테스트 실행 및 최종 통과 결과 (2026-12-21 기준)
 ```bash

@@ -25,6 +25,7 @@ import com.onestep.ai.topic.TopicRecommendationEngine;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -48,6 +49,11 @@ public class DialogueSessionService {
 
     private static final Logger log = LoggerFactory.getLogger(DialogueSessionService.class);
     private static final int REFINE_TIMEOUT_SECONDS = 6;
+    /** 2~4턴 백그라운드 생성 제한(재시도 포함). 아이가 1턴을 읽고 고르는 동안 진행된다. */
+    private static final Duration CONTINUATION_TIMEOUT = Duration.ofSeconds(12);
+    private static final int CONTINUATION_MAX_RETRIES = 2;
+    /** 답이 너무 빨라 2턴이 아직 없을 때 기다리는 최대 시간(BE 읽기 제한 15초보다 짧게). */
+    private static final Duration CONTINUATION_MAX_WAIT = Duration.ofSeconds(8);
 
     private final AtomicLong syntheticSessionSeq = new AtomicLong(900_000_000L);
 
@@ -120,6 +126,7 @@ public class DialogueSessionService {
         TopicCandidate selectedTopic;
         List<RagDocumentInput> ragDocs;
         SessionDialogueDraft draft;
+        CompletableFuture<SessionDialogueDraft> fullDraft = null;
         boolean isFallback;
         long elapsedMs;
 
@@ -132,7 +139,7 @@ public class DialogueSessionService {
                     selectedTopic.npcEmotion(),
                     3
             );
-            String ragContext = ragSelector.formatForPrompt(ragDocs);
+            String ragContext = ragSelector.formatForDialogue(ragDocs);
 
             if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
                 long start = System.nanoTime();
@@ -140,21 +147,26 @@ public class DialogueSessionService {
                 isFallback = false;
                 elapsedMs = Math.max(0L, (System.nanoTime() - start) / 1_000_000L);
             } else {
-                String systemPrompt = promptBuilder.buildDraftSystemPrompt();
-                String userPrompt = promptBuilder.buildDraftUserPrompt(
-                        placeCode, npcName, req.npcPersonality(), selectedTopic, profile, ragContext
+                TopicCandidate givenTopic = selectedTopic;
+                String systemPrompt = promptBuilder.buildOpeningSystemPrompt(profile.commLevel());
+                String userPrompt = promptBuilder.buildOpeningUserPrompt(
+                        placeCode, npcName, req.npcPersonality(), givenTopic, profile, ragContext
                 );
-                EmotionType expectedEmotion = selectedTopic.npcEmotion();
-                AiExecutionResult<SessionDialogueDraft> execResult = resilientExecutor.execute(
-                        () -> callAndValidateDraft(systemPrompt, userPrompt, placeCode, expectedEmotion, profile.commLevel()),
+                AiExecutionResult<DialogueDraftValidator.OpeningPayload> execResult = resilientExecutor.execute(
+                        () -> callAndValidateOpening(systemPrompt, userPrompt, placeCode, givenTopic,
+                                givenTopic.npcEmotion(), givenTopic.targetSkill(), profile.commLevel()),
                         Objects::nonNull,
-                        () -> fallbackContentLoader.load(placeCode, req.dbDefaultContentJson(), profile.commLevel())
+                        () -> null
                 );
-                draft = execResult.data();
                 isFallback = execResult.fallback();
                 elapsedMs = execResult.elapsedMs();
                 if (isFallback) {
-                    selectedTopic = resolveFallbackTopic(placeCode, selectedTopic, req.candidateTopics(), draft, profile.commLevel());
+                    draft = fallbackContentLoader.load(placeCode, req.dbDefaultContentJson(), profile.commLevel());
+                    selectedTopic = resolveFallbackTopic(placeCode, givenTopic, req.candidateTopics(), draft, profile.commLevel());
+                } else {
+                    draft = withTemplateContinuation(placeCode, npcName, execResult.data(), profile);
+                    fullDraft = generateContinuationAsync(
+                            placeCode, npcName, req.npcPersonality(), execResult.data(), profile, ragContext, draft);
                 }
             }
         } else {
@@ -166,7 +178,7 @@ public class DialogueSessionService {
                     seed.targetEmotion(),
                     3
             );
-            String ragContext = ragSelector.formatForPrompt(ragDocs);
+            String ragContext = ragSelector.formatForDialogue(ragDocs);
 
             if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
                 long start = System.nanoTime();
@@ -175,21 +187,29 @@ public class DialogueSessionService {
                 isFallback = false;
                 elapsedMs = Math.max(0L, (System.nanoTime() - start) / 1_000_000L);
             } else {
-                String systemPrompt = promptBuilder.buildTopicAndDraftSystemPrompt();
-                String userPrompt = promptBuilder.buildTopicAndDraftUserPrompt(
+                String systemPrompt = promptBuilder.buildTopicAndOpeningSystemPrompt(profile.commLevel());
+                String userPrompt = promptBuilder.buildTopicAndOpeningUserPrompt(
                         placeCode, npcName, req.npcPersonality(), seed, req.recentTopics(), profile, ragContext
                 );
-                AiExecutionResult<DialogueDraftValidator.GeneratedDraftPayload> execResult = resilientExecutor.execute(
-                        () -> callAndValidateTopicAndDraft(systemPrompt, userPrompt, placeCode, seed, profile.commLevel()),
+                AiExecutionResult<DialogueDraftValidator.OpeningPayload> execResult = resilientExecutor.execute(
+                        () -> callAndValidateOpening(systemPrompt, userPrompt, placeCode, null,
+                                seed.targetEmotion(), seed.targetSkill(), profile.commLevel()),
                         Objects::nonNull,
-                        () -> buildGeneratedFallbackPayload(
-                                placeCode, req.candidateTopics(), req.dbDefaultContentJson(), profile.commLevel()
-                        )
+                        () -> null
                 );
-                selectedTopic = execResult.data().generatedTopic();
-                draft = execResult.data().draft();
                 isFallback = execResult.fallback();
                 elapsedMs = execResult.elapsedMs();
+                if (isFallback) {
+                    draft = fallbackContentLoader.load(placeCode, req.dbDefaultContentJson(), profile.commLevel());
+                    selectedTopic = withoutTopicId(
+                            resolveFallbackTopic(placeCode, null, req.candidateTopics(), draft, profile.commLevel()),
+                            placeCode, draft.topicEmotion(), profile.commLevel());
+                } else {
+                    selectedTopic = execResult.data().topic();
+                    draft = withTemplateContinuation(placeCode, npcName, execResult.data(), profile);
+                    fullDraft = generateContinuationAsync(
+                            placeCode, npcName, req.npcPersonality(), execResult.data(), profile, ragContext, draft);
+                }
             }
         }
 
@@ -200,6 +220,7 @@ public class DialogueSessionService {
                 profile.commLevel(),
                 selectedTopic,
                 draft,
+                fullDraft != null ? fullDraft : CompletableFuture.completedFuture(draft),
                 isFallback,
                 req.dbDefaultContentJson()
         );
@@ -287,7 +308,7 @@ public class DialogueSessionService {
         boolean isFallback;
         int commLevel;
         if (cachedOpt.isPresent()) {
-            draft = cachedOpt.get().draft();
+            draft = cachedOpt.get().awaitDraft(CONTINUATION_MAX_WAIT);
             isFallback = cachedOpt.get().fallback();
             commLevel = cachedOpt.get().commLevel();
         } else {
@@ -379,42 +400,96 @@ public class DialogueSessionService {
         );
     }
 
-    private DialogueDraftValidator.GeneratedDraftPayload callAndValidateTopicAndDraft(
+    private DialogueDraftValidator.OpeningPayload callAndValidateOpening(
             String systemPrompt,
             String userPrompt,
             PlaceCode placeCode,
-            TopicRecommendationEngine.GeneratedTopicSeed seed,
+            TopicCandidate givenTopic,
+            EmotionType targetEmotion,
+            String targetSkill,
             int commLevel
     ) {
-        String raw = chatDialogueModel
+        return draftValidator.parseOpening(
+                        callDialogueModel(systemPrompt, userPrompt), placeCode, givenTopic, targetEmotion, targetSkill, commLevel
+                )
+                .orElseThrow(() -> new IllegalStateException("AI 1턴 JSON 검증 실패"));
+    }
+
+    /**
+     * 1턴을 돌려준 뒤 2~4턴을 이어서 만든다. 끝내 실패하면 같은 주제의 예비 2~4턴(template)을 쓴다.
+     */
+    private CompletableFuture<SessionDialogueDraft> generateContinuationAsync(
+            PlaceCode placeCode,
+            String npcName,
+            String npcPersonality,
+            DialogueDraftValidator.OpeningPayload opening,
+            ChildProfileContext profile,
+            String ragContext,
+            SessionDialogueDraft template
+    ) {
+        String systemPrompt = promptBuilder.buildContinuationSystemPrompt(profile.commLevel());
+        String userPrompt = promptBuilder.buildContinuationUserPrompt(
+                placeCode, npcName, npcPersonality, opening.topic(), opening.firstTurn(), profile, ragContext
+        );
+        return CompletableFuture.supplyAsync(() -> {
+            AiExecutionResult<SessionDialogueDraft> result = resilientExecutor.execute(
+                    () -> draftValidator.parseContinuation(
+                                    callDialogueModel(systemPrompt, userPrompt),
+                                    placeCode, opening.topic().npcEmotion(), opening.firstTurn(), profile.commLevel()
+                            )
+                            .orElseThrow(() -> new IllegalStateException("AI 2~4턴 JSON 검증 실패")),
+                    Objects::nonNull,
+                    () -> template,
+                    CONTINUATION_TIMEOUT,
+                    CONTINUATION_MAX_RETRIES
+            );
+            if (result.fallback()) {
+                log.warn("[Dialogue] 2~4턴 생성 실패 -> 같은 주제의 예비 대사로 진행 (elapsedMs={})", result.elapsedMs());
+            } else {
+                log.info("[Dialogue] 2~4턴 생성 완료 (attempts={}, elapsedMs={})", result.attempts(), result.elapsedMs());
+            }
+            return result.data();
+        }, aiAsyncExecutor);
+    }
+
+    private SessionDialogueDraft withTemplateContinuation(
+            PlaceCode placeCode,
+            String npcName,
+            DialogueDraftValidator.OpeningPayload opening,
+            ChildProfileContext profile
+    ) {
+        List<DialogueTurn> template = buildMockDraft(placeCode, npcName, opening.topic(), profile).turns();
+        return new SessionDialogueDraft(
+                placeCode,
+                opening.topic().npcEmotion(),
+                List.of(opening.firstTurn(), template.get(1), template.get(2), template.get(3)),
+                false
+        );
+    }
+
+    private String callDialogueModel(String systemPrompt, String userPrompt) {
+        return chatDialogueModel
                 .chat(SystemMessage.from(systemPrompt), UserMessage.from(userPrompt))
                 .aiMessage()
                 .text();
-        return draftValidator.parseAndValidateWithGeneratedTopic(
-                        raw, placeCode, seed.targetEmotion(), seed.targetSkill(), commLevel
-                )
-                .orElseThrow(() -> new IllegalStateException("AI 주제+4턴 Draft JSON 검증 실패"));
     }
 
-    private DialogueDraftValidator.GeneratedDraftPayload buildGeneratedFallbackPayload(
+    private static TopicCandidate withoutTopicId(
+            TopicCandidate topic,
             PlaceCode placeCode,
-            List<TopicCandidate> candidateTopics,
-            String dbDefaultContentJson,
+            EmotionType emotion,
             int commLevel
     ) {
-        SessionDialogueDraft fallbackDraft = fallbackContentLoader.load(placeCode, dbDefaultContentJson, commLevel);
-        TopicCandidate matched = resolveFallbackTopic(placeCode, null, candidateTopics, fallbackDraft, commLevel);
-        TopicCandidate topicWithoutId = new TopicCandidate(
+        return new TopicCandidate(
                 null,
                 placeCode,
-                matched.title(),
-                fallbackDraft.topicEmotion(),
-                matched.situation(),
-                matched.targetSkill(),
+                topic.title(),
+                emotion,
+                topic.situation(),
+                topic.targetSkill(),
                 Math.clamp(commLevel, 1, 3),
                 true
         );
-        return new DialogueDraftValidator.GeneratedDraftPayload(topicWithoutId, fallbackDraft);
     }
 
     private static TopicCandidate buildMockGeneratedTopic(
@@ -446,21 +521,6 @@ public class DialogueSessionService {
                 seed.difficulty(),
                 false
         );
-    }
-
-    private SessionDialogueDraft callAndValidateDraft(
-            String systemPrompt,
-            String userPrompt,
-            PlaceCode placeCode,
-            EmotionType emotion,
-            int commLevel
-    ) {
-        String raw = chatDialogueModel
-                .chat(SystemMessage.from(systemPrompt), UserMessage.from(userPrompt))
-                .aiMessage()
-                .text();
-        return draftValidator.parseAndValidate(raw, placeCode, emotion, commLevel)
-                .orElseThrow(() -> new IllegalStateException("AI 4턴 Draft JSON 검증 실패"));
     }
 
     private SafetyCheckResult checkInputsSafety(String freeText, String selectedChoiceText) {
@@ -540,9 +600,9 @@ public class DialogueSessionService {
             int nextTurnNo,
             RefineTurnRequest req
     ) {
-        DialogueTurn baseNextTurn = cached.draft().turns().get(nextTurnNo - 1);
         CompletableFuture.runAsync(() -> {
             try {
+                DialogueTurn baseNextTurn = cached.awaitDraft(CONTINUATION_MAX_WAIT).turns().get(nextTurnNo - 1);
                 String refinedLine;
                 if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
                     refinedLine = "천천히 잘 따라왔어! " + baseNextTurn.npcLine();
@@ -575,6 +635,10 @@ public class DialogueSessionService {
                     String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(raw);
                     JsonNode node = jsonMapper.readTree(cleaned);
                     refinedLine = node.path("npcLine").asString("").trim();
+                    if (!refinedLine.isEmpty() && !TurnContentRules.keepsMeaning(baseNextTurn.npcLine(), refinedLine)) {
+                        log.debug("[DialogueRefine] 질문이나 사실이 달라져 원본 대사를 유지");
+                        return;
+                    }
                 }
 
                 int maxLineLength = DialogueDraftValidator.maxLineLengthForLevel(cached.commLevel());
@@ -661,7 +725,7 @@ public class DialogueSessionService {
         String reactionText = switch (emotion) {
             case HAPPY -> "정말 좋겠다, 축하해!";
             case SAD -> "많이 속상했겠다, 괜찮아.";
-            case ANGRY -> "먼저 그래서 속상했겠다.";
+            case ANGRY -> "그래서 정말 속상했겠다.";
             case SURPRISED -> "깜짝 놀랐구나, 괜찮아?";
             case NEUTRAL -> "잠깐 쉬면서 천천히 하자.";
         };

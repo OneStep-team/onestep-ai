@@ -135,7 +135,7 @@ public class FallbackContentLoader {
     private static SessionDialogueDraft buildBakeryLevel1(SessionDialogueDraft base, DialogueTurn closingTurn) {
         DialogueTurn t1 = new DialogueTurn(1, TurnRole.EMOTION, "내 기분이 어때 보여?", "활짝 웃고 있어!", List.of(
                 new DialogueChoice(1, "기뻐", "😊", true, false, ChoiceType.COOPERATIVE, null, "맞아! 기분이 좋아!"),
-                new DialogueChoice(2, "화나", "😠", false, false, ChoiceType.DISTRACTOR, null, "화난 거 아니야~ 웃고 있잖아!"),
+                new DialogueChoice(2, "화나", "😠", false, false, ChoiceType.DISTRACTOR, null, "화난 거 아니야~ 내 입을 볼래?"),
                 new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null, "웃는 표정을 천천히 봐줄래?")
         ));
         DialogueTurn t2 = new DialogueTurn(2, TurnRole.SITUATION, "생일이라 케이크 사는데 왜 기쁠까?", "생일을 골라봐!", List.of(
@@ -159,7 +159,7 @@ public class FallbackContentLoader {
                 new DialogueChoice(1, "오늘 기분이 정말 좋아 보여", "😄", true, false, ChoiceType.COOPERATIVE, null,
                         "맞아! 혼자 그네를 높이 타서 정말 뿌듯하고 기뻐!"),
                 new DialogueChoice(2, "조금 슬픈 일이 있어 보여", "😢", false, false, ChoiceType.DISTRACTOR, null,
-                        "지금은 슬픈 게 아니라 웃고 있는 내 표정을 다시 봐줄래?"),
+                        "지금은 슬픈 게 아니야. 내 눈이랑 입을 다시 봐 줄래?"),
                 new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
                         "천천히 내 웃는 얼굴을 보면서 좋은 기분을 찾아보자!")
         ));
@@ -201,7 +201,7 @@ public class FallbackContentLoader {
                 new DialogueChoice(1, "오늘 아주 기분이 좋아 보여", "😊", true, false, ChoiceType.COOPERATIVE, null,
                         "맞아! 오늘 특별한 날이라 하루 종일 기분이 정말 좋아!"),
                 new DialogueChoice(2, "뭔가 화가 많이 난 것 같아", "😠", false, false, ChoiceType.DISTRACTOR, null,
-                        "화난 거 아니야~ 기분 좋은 일이 있어서 활짝 웃고 있잖아!"),
+                        "화난 거 아니야~ 내 눈이랑 입이 어떤 모양인지 다시 봐 줄래?"),
                 new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null,
                         "반짝이는 눈과 웃는 입을 보고 기쁜 마음을 골라보자!")
         ));

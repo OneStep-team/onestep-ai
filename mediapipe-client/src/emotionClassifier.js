@@ -30,14 +30,33 @@ export function normalizeBlendshapes(input) {
 }
 
 /**
- * 아동별 평상시(정면 중립) 표정 오프셋을 평균내어 기준선(baseline)을 만든다.
+ * 얼굴 생김새 때문에 가만히 있어도 높게 나오는 부위(낮은 눈썹, 가는 눈, 처진 입꼬리 등).
+ * 표정이 아니라 그 사람의 평소 얼굴이므로 거의 다 빼 준다.
+ */
+const FACE_SHAPE_CHANNELS = new Set([
+  'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+  'eyeSquintLeft', 'eyeSquintRight', 'mouthFrownLeft', 'mouthFrownRight',
+  'mouthPressLeft', 'mouthPressRight', 'mouthShrugLower', 'mouthShrugUpper', 'mouthPucker'
+]);
+
+/**
+ * 평소 얼굴에서 얼마나 더 움직였는지를 0~1로 돌려준다. 뺀 만큼 남은 폭으로 나눠
+ * 평소 값이 높은 사람도 같은 크기의 표정을 지으면 비슷한 점수가 나오게 한다.
+ */
+function movementFromRest(raw, neutralBaseline, name) {
+  const offset = (neutralBaseline[name] || 0) * (FACE_SHAPE_CHANNELS.has(name) ? 0.90 : 0.55);
+  return clamp01(((raw[name] || 0) - offset) / (1 - offset));
+}
+
+/**
+ * 아동별 평상시(정면 중립) 표정 오프셋을 모아 기준선(baseline)을 만든다.
  * @param {Array<Object|Array>} samples
  */
 export function calibrateNeutralBaseline(samples = []) {
   if (!Array.isArray(samples) || samples.length === 0) {
     return {};
   }
-  const sums = {};
+  const values = {};
   let validCount = 0;
   for (const sample of samples) {
     const map = normalizeBlendshapes(sample);
@@ -47,22 +66,26 @@ export function calibrateNeutralBaseline(samples = []) {
     }
     validCount++;
     for (const k of keys) {
-      sums[k] = (sums[k] || 0) + map[k];
+      (values[k] ||= []).push(map[k]);
     }
   }
   if (validCount === 0) {
     return {};
   }
   const baseline = {};
-  for (const [k, total] of Object.entries(sums)) {
-    // 과도한 보정 방지를 위해 최대 0.25까지 중립 오프셋으로 인정
-    baseline[k] = Math.min(0.25, total / validCount);
+  for (const [k, list] of Object.entries(values)) {
+    // 중간에 잠깐 웃거나 찡그려도 평소 얼굴이 흔들리지 않도록 낮은 쪽(하위 30%) 값을 쓴다.
+    list.sort((x, y) => x - y);
+    const resting = list[Math.floor((list.length - 1) * 0.3)];
+    // 표정을 지은 채 시작했을 때 표정까지 빼 버리지 않도록 상한을 둔다.
+    baseline[k] = Math.min(FACE_SHAPE_CHANNELS.has(k) ? 0.40 : 0.25, resting);
   }
   return baseline;
 }
 
 /**
  * 자동 중립 보정 시 의도적 표정(웃음/찡그림/입 벌림)이 섞이지 않도록 평상시 프레임인지 판별한다.
+ * 눈썹·입꼬리는 생김새만으로도 높게 나오는 사람이 있어 기준을 넉넉하게 둔다.
  */
 export function isRestingNeutralFrame(rawBlendshapes) {
   const raw = normalizeBlendshapes(rawBlendshapes);
@@ -75,12 +98,12 @@ export function isRestingNeutralFrame(rawBlendshapes) {
   const jawOpen = raw.jawOpen || 0;
   return (
     smile < 0.32 &&
-    browDown < 0.32 &&
+    browDown < 0.55 &&
     browOuterUp < 0.32 &&
     eyeWide < 0.32 &&
     jawOpen < 0.32 &&
-    mouthFrown < 0.30 &&
-    browInnerUp < 0.32
+    mouthFrown < 0.42 &&
+    browInnerUp < 0.42
   );
 }
 
@@ -105,10 +128,11 @@ export function computeCalibratedConfidence(detectedEmotion, scores = {}) {
 /**
  * ARKit 52 blendshape 점수에서 5감정 점수와 최종 판정 감정·신뢰도를 계산한다.
  * 실제 웹캠 MediaPipe 출력 스케일 편차(HAPPY >> SAD/ANGRY/SURPRISED)를 감정별 게인으로 보정한다.
+ * speaking=true면 말하느라 벌어진 입 때문에 슬픈 표정 점수가 깎이지 않게 한다.
  */
-export function classifyBlendshapes(rawBlendshapes, neutralBaseline = {}) {
+export function classifyBlendshapes(rawBlendshapes, neutralBaseline = {}, { speaking = false } = {}) {
   const raw = normalizeBlendshapes(rawBlendshapes);
-  const b = (name) => Math.max(0, (raw[name] || 0) - (neutralBaseline[name] || 0) * 0.55);
+  const b = (name) => movementFromRest(raw, neutralBaseline, name);
 
   const smile = avg(b('mouthSmileLeft'), b('mouthSmileRight'));
   const smileMax = Math.max(b('mouthSmileLeft'), b('mouthSmileRight'));
@@ -150,7 +174,7 @@ export function classifyBlendshapes(rawBlendshapes, neutralBaseline = {}) {
   );
   const sadCombo = sadMouth * 0.55 + browInnerUp * 0.50 + Math.max(sadMouth, browInnerUp) * 0.25;
   const sadScore = clamp01(
-    (sadCombo - smileSignal * 0.35 - browDownSignal * 0.25 - jawOpen * 0.30) * 1.45
+    (sadCombo - smileSignal * 0.35 - browDownSignal * 0.25 - jawOpen * (speaking ? 0.08 : 0.30)) * 1.45
   );
 
   const angryMouth = Math.max(mouthPress, mouthFrownSignal * 0.75, mouthShrugUpper * 0.65, jawForward * 0.50);

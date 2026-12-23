@@ -27,7 +27,12 @@ public class ReportPromptBuilder {
             3. 수용언어·사회인지(짧은 대화 1~3턴)와 표현언어·화용·비언어(영상편지 표정·눈맞춤·자발화)를 명확히 분리해 분석하고, 두 영역 간 격차(수용 vs 표현) 및 촉구 수준(Prompting Level)을 해석하세요.
             4. 가정연계 지도계획(homeMissions)은 2개(① 핵심 사회성·감정 활동, ② 일상 5분 놀이/대화)를 제시하며, 제공된 RAG [가정 연계 활동]을 반영하고 직전 미션(lastHomeMission)과 중복되지 않게 작성하세요.
             5. 안전/위험 발화(consolidatedAlerts)가 1건 이상 있으면 safetyObservation에 발생 위치·유형·확인된 발화 맥락 및 보호자/전문가 즉시 확인 안내를 반드시 구체적으로 서술하세요. 없으면 특이 안전 신호가 관찰되지 않았음을 명확히 적으세요.
-            6. 이모지와 과장된 감탄사("정말 대단해요!", "완벽해요!" 등)는 사용하지 말고, 차분하고 객관적인 한국 아동발달센터 보고서 어조를 유지하세요.
+            6. 기록에 없는 것은 쓰지 마세요. '미측정', '미기록', '기록 없음', '미실시'인 항목은 측정하지 않았다고만 적고, 잘했다거나 어려움이 없었다고 평가하지 마세요.
+               - 첫 회기이면 "좋아졌다/나아졌다"처럼 이전과 비교하지 마세요. 원인(긴장, 경험 부족 등)은 추측하지 마세요.
+               - '1차정답=false'인 턴은 한 번에 맞혔다고 쓰지 마세요.
+            7. 보호자가 읽을 수 있게 쓰세요. ANGRY, SAD, QUIT, VERBAL_HINT, comm_level 같은 영문 코드 대신 화남, 슬픔, 그만하기 선택, 말로 준 힌트, 의사소통 수준 N단계로 쓰고, 밀리초는 초로 바꿔 쓰세요(6667ms → 약 6.7초).
+            8. nextSessionPlan의 recommendedEmotion은 입력의 [다음 회기 권장 감정]을 그대로 쓰고, 기술·관찰 포인트도 그 감정에 맞추세요.
+            9. 이모지와 과장된 감탄사("정말 대단해요!", "완벽해요!" 등)는 사용하지 말고, 차분하고 객관적인 한국 아동발달센터 보고서 어조를 유지하세요.
 
             [출력 JSON 스키마 — 정확히 아래 키만 사용]
             {
@@ -132,6 +137,8 @@ public class ReportPromptBuilder {
                 - 전체 1차 독립 정답률: %s | 오답 시도 합계: %d회 | '잘 모르겠어' 횟수: %d회 | 취약 턴: %s | 평균 반응 잠복기: %s
                 %s
 
+                [다음 회기 권장 감정]: %s
+
                 [2. 영상편지 정량·비언어·발화 요약 (표현·화용)]
                 - 실시 여부: %s (%d회 시도) | 성공 여부: %s | 촉구 단계: %s | 수용-표현 격차 분류: %s
                 - 평균 표정 신뢰도: %s | 최고 피크 신뢰도: %s | 목표표정 일치비율: %s | 평균 눈맞춤: %s (이전 대비 변화: %s)
@@ -167,6 +174,7 @@ public class ReportPromptBuilder {
                 metrics.weakTurnRole() != null ? metrics.weakTurnRole().name() : "없음(전반 양호)",
                 valueOrNa(metrics.avgDialogueLatencyMs(), "ms"),
                 turnsBlock,
+                GrowthReportService.nextEmotion(req, metrics).name(),
                 metrics.videoLetterPerformed(),
                 metrics.videoAttemptCount(),
                 metrics.videoSucceeded(),

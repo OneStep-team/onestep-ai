@@ -39,7 +39,8 @@ public class WhisperSttClient {
             "시청해주셔서", "다음영상", "영상에서만나", "구독과좋아요", "구독좋아요",
             "알림설정", "끝까지시청", "오늘영상은", "댓글로남겨", "구독자여러분",
             "한글자막", "자막제공", "배달의민족", "mbc뉴스", "kbs뉴스", "sbs뉴스",
-            "ytn", "이덕영입니다", "영상편집", "아프리카tv"
+            "ytn", "이덕영입니다", "영상편집", "아프리카tv",
+            "부에서계속", "다음시간에", "다음이시간에"
     );
 
     record ResolvedAudioFormat(String filename, String mimeType) {

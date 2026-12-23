@@ -15,7 +15,6 @@ public record GmsAiProperties(
         String evalModel,
         String reportModel,
         String sttModel,
-        String ttsModel,
         int timeoutSeconds,
         int reportTimeoutSeconds,
         boolean mockEnabled,
@@ -29,7 +28,6 @@ public record GmsAiProperties(
         evalModel = stripQuotes(evalModel);
         reportModel = stripQuotes(reportModel);
         sttModel = stripQuotes(sttModel);
-        ttsModel = stripQuotes(ttsModel);
 
         if (baseUrl == null || baseUrl.isBlank()) {
             baseUrl = "https://gms.ssafy.io/gmsapi/api.openai.com/v1";
@@ -48,9 +46,6 @@ public record GmsAiProperties(
         }
         if (sttModel == null || sttModel.isBlank()) {
             sttModel = "whisper-1";
-        }
-        if (ttsModel == null || ttsModel.isBlank()) {
-            ttsModel = "gpt-4o-mini-tts";
         }
         if (timeoutSeconds <= 0) {
             timeoutSeconds = 10;
@@ -74,7 +69,6 @@ public record GmsAiProperties(
                 + ", evalModel=" + evalModel
                 + ", reportModel=" + reportModel
                 + ", sttModel=" + sttModel
-                + ", ttsModel=" + ttsModel
                 + ", timeoutSeconds=" + timeoutSeconds
                 + ", reportTimeoutSeconds=" + reportTimeoutSeconds
                 + ", mockEnabled=" + mockEnabled

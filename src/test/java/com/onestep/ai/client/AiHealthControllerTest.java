@@ -39,19 +39,19 @@ class AiHealthControllerTest {
 
         String expectedTts = typecastProperties.isConfigured()
                 ? "typecast:" + typecastProperties.model()
-                : properties.ttsModel();
+                : "unconfigured";
 
         assertThat(rawBody).contains("\"status\":\"UP\"");
         assertThat(rawBody).contains(properties.chatModel());
         assertThat(rawBody).contains("whisper-1");
         assertThat(rawBody).contains(expectedTts);
-        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).chatModel())
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, 10, 0, true, false).chatModel())
                 .isEqualTo("gpt-4.1");
-        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).evalModel())
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, 10, 0, true, false).evalModel())
                 .isEqualTo("gpt-4.1");
-        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).reportModel())
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, 10, 0, true, false).reportModel())
                 .isEqualTo("gpt-4.1");
-        assertThat(new GmsAiProperties("", null, null, null, null, null, null, null, 10, 0, true, false).reportTimeoutSeconds())
+        assertThat(new GmsAiProperties("", null, null, null, null, null, null, 10, 0, true, false).reportTimeoutSeconds())
                 .isEqualTo(60);
         if (properties.isApiKeyConfigured()) {
             assertThat(rawBody).doesNotContain(properties.apiKey());

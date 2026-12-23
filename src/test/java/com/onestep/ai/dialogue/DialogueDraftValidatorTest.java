@@ -186,8 +186,50 @@ class DialogueDraftValidatorTest {
                 .isPresent();
     }
 
+    private static String opening(String line, String ok, String no) {
+        return """
+                {"topic":{"title":"무너진 모래성","situation":"모래성이 무너진 날","targetSkill":"위로하기"},
+                 "turns":[{"line":"%s","hint":"내 눈썹을 봐 줄래?","ok":{"t":"%s","e":"💛","r":"고마워!"},"no":{"t":"%s","e":"🤔","r":"음, 다시 볼래?"}}]}
+                """.formatted(line, ok, no);
+    }
+
+    private Optional<DialogueDraftValidator.OpeningPayload> parseSad(String json, int level) {
+        return validator.parseOpening(json, PlaceCode.PLAYGROUND, null, EmotionType.SAD, "위로하기", level);
+    }
+
     @Test
-    void validatesGeneratedTopicAndCompactDraftTogetherAndRejectsMissingTopicFields() {
+    void replacesNonEmotionChoicesInFirstTurn() {
+        var parsed = parseSad(opening("모래성이 무너졌어. 내 기분이 어때 보여?", "괜찮아, 다시 만들자", "잘 모르겠어"), 2);
+
+        assertThat(parsed).isPresent();
+        List<DialogueChoice> choices = parsed.get().firstTurn().choices();
+        assertThat(choices).filteredOn(c -> Boolean.TRUE.equals(c.isCorrect()))
+                .singleElement().satisfies(c -> assertThat(c.text()).isEqualTo("속상해 보여"));
+        assertThat(choices).extracting(DialogueChoice::text).containsExactlyInAnyOrder("속상해 보여", "기뻐 보여", "잘 모르겠어");
+        assertThat(choices).filteredOn(DialogueChoice::isUnknown).hasSize(1);
+
+        // 제대로 온 감정 보기는 그대로 둔다.
+        assertThat(parseSad(opening("모래성이 무너졌어. 내 기분이 어때 보여?", "많이 슬퍼 보여", "신나 보여"), 2).orElseThrow()
+                .firstTurn().choices()).extracting(DialogueChoice::text).contains("많이 슬퍼 보여", "신나 보여");
+    }
+
+    @Test
+    void rejectsFirstTurnThatDoesNotAskFeelingAndTooShortLineForLevel3() {
+        assertThat(parseSad(opening("같이 블록 할래?", "슬퍼 보여", "기뻐 보여"), 2)).isEmpty();
+        assertThat(parseSad(opening("모래성이 무너졌어. 내 기분이 어때 보여?", "슬퍼 보여", "기뻐 보여"), 3)).isEmpty();
+        assertThat(parseSad(opening("모래성이 무너졌어. 내 기분이 어때 보여?", "슬퍼 보여", "기뻐 보여"), 1)).isPresent();
+        assertThat(parseSad(opening("점심시간 내내 친구랑 둘이서 같이 쌓은 커다란 모래성이 무너졌어. 내 기분이 어때 보여?", "슬퍼 보여", "기뻐 보여"), 1)).isEmpty();
+    }
+
+    @Test
+    void rejectsLectureAsCorrectReactionAndPoliteRefusalAsDistractor() {
+        assertThat(TurnContentRules.isGoodReactionPair("차례를 지켜야지!", "내 신발 볼래?")).isFalse();
+        assertThat(TurnContentRules.isGoodReactionPair("정말 속상했겠다", "다음에 같이 하자")).isFalse();
+        assertThat(TurnContentRules.isGoodReactionPair("정말 속상했겠다", "내 신발 볼래?")).isTrue();
+    }
+
+    @Test
+    void validatesOpeningThenContinuationAndRejectsMissingFields() {
         String combinedJson = """
                 {
                   "topic": {
@@ -219,28 +261,42 @@ class DialogueDraftValidatorTest {
                 }
                 """;
 
-        Optional<DialogueDraftValidator.GeneratedDraftPayload> parsed =
-                validator.parseAndValidateWithGeneratedTopic(
-                        combinedJson, PlaceCode.PLAYGROUND, EmotionType.HAPPY, "감정 공감", 2
-                );
+        Optional<DialogueDraftValidator.OpeningPayload> parsed = validator.parseOpening(
+                combinedJson, PlaceCode.PLAYGROUND, null, EmotionType.HAPPY, "감정 공감", 2
+        );
         assertThat(parsed).isPresent();
-        assertThat(parsed.get().generatedTopic().topicId()).isNull();
-        assertThat(parsed.get().generatedTopic().title()).isEqualTo("비 오는 날 우산 나누기");
-        assertThat(parsed.get().generatedTopic().situation()).contains("우산");
-        assertThat(parsed.get().generatedTopic().targetSkill()).isEqualTo("도움 제안하기");
-        assertThat(parsed.get().generatedTopic().npcEmotion()).isEqualTo(EmotionType.HAPPY);
-        assertThat(parsed.get().draft().turns()).hasSize(4);
+        assertThat(parsed.get().topic().topicId()).isNull();
+        assertThat(parsed.get().topic().title()).isEqualTo("비 오는 날 우산 나누기");
+        assertThat(parsed.get().topic().situation()).contains("우산");
+        assertThat(parsed.get().topic().targetSkill()).isEqualTo("도움 제안하기");
+        assertThat(parsed.get().topic().npcEmotion()).isEqualTo(EmotionType.HAPPY);
+        assertThat(parsed.get().firstTurn().turnNo()).isEqualTo(1);
 
         String missingTitle = combinedJson.replace("비 오는 날 우산 나누기", "   ");
-        assertThat(validator.parseAndValidateWithGeneratedTopic(
-                missingTitle, PlaceCode.PLAYGROUND, EmotionType.HAPPY, "감정 공감", 2
+        assertThat(validator.parseOpening(
+                missingTitle, PlaceCode.PLAYGROUND, null, EmotionType.HAPPY, "감정 공감", 2
         )).isEmpty();
 
         String missingSituation = combinedJson.replace(
                 "갑자기 비가 내려서 우산이 없는 친구에게 같이 쓰자고 말한 따뜻한 날.", ""
         );
-        assertThat(validator.parseAndValidateWithGeneratedTopic(
-                missingSituation, PlaceCode.PLAYGROUND, EmotionType.HAPPY, "감정 공감", 2
+        assertThat(validator.parseOpening(
+                missingSituation, PlaceCode.PLAYGROUND, null, EmotionType.HAPPY, "감정 공감", 2
+        )).isEmpty();
+
+        // 1턴까지 다시 쓴 3개 응답이면 뒤의 2개를 2~3턴으로 쓰고, 이미 보여준 1턴은 그대로 유지한다.
+        Optional<SessionDialogueDraft> full = validator.parseContinuation(
+                combinedJson, PlaceCode.PLAYGROUND, EmotionType.HAPPY, parsed.get().firstTurn(), 2
+        );
+        assertThat(full).isPresent();
+        assertThat(full.get().turns()).hasSize(4);
+        assertThat(full.get().turns().get(0)).isSameAs(parsed.get().firstTurn());
+        assertThat(full.get().turns().get(1).npcLine()).contains("우산을 같이 썼어");
+        assertThat(full.get().turns().get(1).turnNo()).isEqualTo(2);
+
+        String missingClosing = combinedJson.replace("이제 화면에서 웃는 표정으로 인사해 볼까?", "");
+        assertThat(validator.parseContinuation(
+                missingClosing, PlaceCode.PLAYGROUND, EmotionType.HAPPY, parsed.get().firstTurn(), 2
         )).isEmpty();
     }
 }

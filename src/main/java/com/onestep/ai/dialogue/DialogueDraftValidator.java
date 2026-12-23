@@ -39,16 +39,18 @@ public class DialogueDraftValidator {
         this.jsonMapper = jsonMapper;
     }
 
-    public record GeneratedDraftPayload(
-            TopicCandidate generatedTopic,
-            SessionDialogueDraft draft
-    ) {
+    /** 먼저 생성하는 주제 + 1턴. */
+    public record OpeningPayload(TopicCandidate topic, DialogueTurn firstTurn) {
     }
 
-    public Optional<GeneratedDraftPayload> parseAndValidateWithGeneratedTopic(
+    /**
+     * 1턴만 담긴 응답을 검증한다. givenTopic이 있으면 그대로 쓰고, 없으면 응답의 topic을 검증해 만든다.
+     */
+    public Optional<OpeningPayload> parseOpening(
             String rawJson,
-            PlaceCode expectedPlace,
-            EmotionType expectedEmotion,
+            PlaceCode placeCode,
+            TopicCandidate givenTopic,
+            EmotionType targetEmotion,
             String fallbackSkill,
             int commLevel
     ) {
@@ -56,43 +58,89 @@ public class DialogueDraftValidator {
             return Optional.empty();
         }
         try {
-            String cleaned = ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawJson);
-            JsonNode root = jsonMapper.readTree(cleaned);
-            Optional<SessionDialogueDraft> draftOpt = validateDraftRoot(root, expectedPlace, expectedEmotion, commLevel);
-            if (draftOpt.isEmpty()) {
+            JsonNode root = jsonMapper.readTree(ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawJson));
+            TopicCandidate topic = givenTopic != null
+                    ? givenTopic
+                    : parseGeneratedTopic(root.path("topic"), placeCode, targetEmotion, fallbackSkill, commLevel);
+            DialogueTurn firstTurn = parseCompactTurn(root.path("turns").path(0), 1, commLevel, targetEmotion);
+            if (topic == null || firstTurn == null) {
                 return Optional.empty();
             }
-            JsonNode topicNode = root.path("topic");
-            String title = topicNode.path("title").asString("").trim();
-            String situation = topicNode.path("situation").asString("").trim();
-            String targetSkill = topicNode.path("targetSkill").asString("").trim();
-
-            if (title.isEmpty() || title.length() > 100 || situation.isEmpty()) {
-                log.warn("[DialogueValidator] 생성 topic 필드 위반(titleLen={}, situationEmpty={})",
-                        title.length(), situation.isEmpty());
-                return Optional.empty();
-            }
-            if (targetSkill.isEmpty()) {
-                targetSkill = (fallbackSkill != null && !fallbackSkill.isBlank()) ? fallbackSkill.trim() : "감정 공감";
-            }
-            if (targetSkill.length() > 100) {
-                targetSkill = targetSkill.substring(0, 100);
-            }
-            TopicCandidate generated = new TopicCandidate(
-                    null,
-                    expectedPlace,
-                    title,
-                    draftOpt.get().topicEmotion(),
-                    situation,
-                    targetSkill,
-                    Math.clamp(commLevel, 1, 3),
-                    false
-            );
-            return Optional.of(new GeneratedDraftPayload(generated, draftOpt.get()));
+            return Optional.of(new OpeningPayload(topic, firstTurn));
         } catch (Exception ex) {
-            log.warn("[DialogueValidator] 생성 topic 역직렬화 실패: {}", ex.getMessage());
+            log.warn("[DialogueValidator] 주제/1턴 역직렬화 실패: {}", ex.getMessage());
             return Optional.empty();
         }
+    }
+
+    /**
+     * 이미 보여준 1턴에 이어질 2~3턴과 마무리 대사를 검증해 4턴 초안으로 합친다.
+     */
+    public Optional<SessionDialogueDraft> parseContinuation(
+            String rawJson,
+            PlaceCode placeCode,
+            EmotionType emotion,
+            DialogueTurn firstTurn,
+            int commLevel
+    ) {
+        if (!outputGuardrail.validateRawText(rawJson).isSuccess()) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode root = jsonMapper.readTree(ChildSafeJsonOutputGuardrail.stripMarkdownFence(rawJson));
+            JsonNode turnsNode = root.path("turns");
+            // 모델이 1턴까지 다시 써서 3개를 준 경우 뒤의 2개만 쓴다.
+            int offset = turnsNode.size() - 2;
+            if (!turnsNode.isArray() || offset < 0 || offset > 1) {
+                log.warn("[DialogueValidator] 2~3턴 배열 크기 위반(size={})", turnsNode.size());
+                return Optional.empty();
+            }
+            DialogueTurn second = parseCompactTurn(turnsNode.get(offset), 2, commLevel, emotion);
+            DialogueTurn third = parseCompactTurn(turnsNode.get(offset + 1), 3, commLevel, emotion);
+            DialogueTurn closing = parseCompactClosing(root, maxLineLengthForLevel(commLevel));
+            if (second == null || third == null || closing == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new SessionDialogueDraft(
+                    placeCode, emotion, List.of(firstTurn, second, third, closing), false));
+        } catch (Exception ex) {
+            log.warn("[DialogueValidator] 2~4턴 역직렬화 실패: {}", ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static TopicCandidate parseGeneratedTopic(
+            JsonNode topicNode,
+            PlaceCode placeCode,
+            EmotionType targetEmotion,
+            String fallbackSkill,
+            int commLevel
+    ) {
+        String title = topicNode.path("title").asString("").trim();
+        String situation = topicNode.path("situation").asString("").trim();
+        String targetSkill = topicNode.path("targetSkill").asString("").trim();
+
+        if (title.isEmpty() || title.length() > 100 || situation.isEmpty()) {
+            log.warn("[DialogueValidator] 생성 topic 필드 위반(titleLen={}, situationEmpty={})",
+                    title.length(), situation.isEmpty());
+            return null;
+        }
+        if (targetSkill.isEmpty()) {
+            targetSkill = (fallbackSkill != null && !fallbackSkill.isBlank()) ? fallbackSkill.trim() : "감정 공감";
+        }
+        if (targetSkill.length() > 100) {
+            targetSkill = targetSkill.substring(0, 100);
+        }
+        return new TopicCandidate(
+                null,
+                placeCode,
+                title,
+                targetEmotion,
+                situation,
+                targetSkill,
+                Math.clamp(commLevel, 1, 3),
+                false
+        );
     }
 
     public Optional<SessionDialogueDraft> parseAndValidate(
@@ -192,63 +240,107 @@ public class DialogueDraftValidator {
             int commLevel,
             int maxLineLen
     ) {
+        List<DialogueTurn> turns = new ArrayList<>(4);
+        for (int i = 0; i < 3; i++) {
+            DialogueTurn turn = parseCompactTurn(turnsNode.get(i), i + 1, commLevel, emotion);
+            if (turn == null) {
+                return Optional.empty();
+            }
+            turns.add(turn);
+        }
+        DialogueTurn closing = parseCompactClosing(root, maxLineLen);
+        if (closing == null) {
+            return Optional.empty();
+        }
+        turns.add(closing);
+        return Optional.of(new SessionDialogueDraft(placeCode, emotion, List.copyOf(turns), false));
+    }
+
+    private static DialogueTurn parseCompactTurn(JsonNode t, int turnNo, int commLevel, EmotionType emotion) {
+        int maxLineLen = maxLineLengthForLevel(commLevel);
+        int maxChoiceWords = maxChoiceWordsForLevel(commLevel);
+
+        String line = t.path("line").asString("").trim();
+        if (line.isEmpty()) {
+            line = t.path("npcLine").asString("").trim();
+        }
+        String hint = t.path("hint").asString("").trim();
+        if (line.isEmpty()
+                || line.length() < minLineLengthForLevel(commLevel)
+                || line.length() > maxLineLen
+                || countSentences(line) > MAX_NPC_SENTENCES
+                || hint.isEmpty()) {
+            log.warn("[DialogueValidator] compact turn {} line/hint 위반(len={}, max={}, sentences={})",
+                    turnNo, line.length(), maxLineLen, countSentences(line));
+            return null;
+        }
+
+        JsonNode ok = t.path("ok");
+        JsonNode no = t.path("no");
+        String okText = ok.path("t").asString("").trim();
+        String okReaction = ok.path("r").asString("").trim();
+        String okEmoji = ok.path("e").asString("").trim();
+        String noText = no.path("t").asString("").trim();
+        String noReaction = no.path("r").asString("").trim();
+        String noEmoji = no.path("e").asString("").trim();
+
+        if (okText.isEmpty() || okReaction.isEmpty() || noText.isEmpty() || noReaction.isEmpty()
+                || countWords(okText) > maxChoiceWords || countWords(noText) > maxChoiceWords) {
+            log.warn("[DialogueValidator] compact turn {} 선택지 필수 필드 또는 어절 수 위반(okWords={}, noWords={}, maxWords={})",
+                    turnNo, countWords(okText), countWords(noText), maxChoiceWords);
+            return null;
+        }
+        if (okEmoji.isEmpty()) {
+            okEmoji = "😊";
+        }
+        if (noEmoji.isEmpty()) {
+            noEmoji = "💬";
+        }
+
+        if (turnNo == 1) {
+            if (!TurnContentRules.asksFeeling(line)) {
+                log.warn("[DialogueValidator] 1턴 대사가 표정·기분을 묻지 않음");
+                return null;
+            }
+            // 1턴 보기는 감정이어야 한다. 위로·제안 같은 말이 섞여 오면 다시 만들지 않고 감정 보기로 바꾼다.
+            if (emotion != null && !TurnContentRules.namesEmotion(okText, emotion)) {
+                log.info("[DialogueValidator] 1턴 정답 보기를 감정 보기로 교체: '{}'", okText);
+                okText = TurnContentRules.emotionChoice(emotion, commLevel);
+                okEmoji = TurnContentRules.emotionEmoji(emotion);
+                okReaction = TurnContentRules.emotionPraise(emotion);
+            }
+            if (emotion != null && !TurnContentRules.namesOnlyOtherEmotion(noText, emotion)) {
+                log.info("[DialogueValidator] 1턴 오답 보기를 감정 보기로 교체: '{}'", noText);
+                EmotionType other = TurnContentRules.clearlyDifferent(emotion);
+                noText = TurnContentRules.emotionChoice(other, commLevel);
+                noEmoji = TurnContentRules.emotionEmoji(other);
+                noReaction = TurnContentRules.LOOK_AGAIN;
+            }
+        } else if (countWords(okText) < minChoiceWordsForLevel(commLevel)
+                || okText.equals(noText)
+                || TurnContentRules.looksLikeUnknown(okText)
+                || TurnContentRules.looksLikeUnknown(noText)
+                || (turnNo == 3 && !TurnContentRules.isGoodReactionPair(okText, noText))) {
+            log.warn("[DialogueValidator] turn {} 선택지 내용 위반(ok='{}', no='{}')", turnNo, okText, noText);
+            return null;
+        }
+
+        List<DialogueChoice> choices = shuffleStandardChoices(List.of(
+                new DialogueChoice(1, okText, okEmoji, true, false, ChoiceType.COOPERATIVE, null, okReaction),
+                new DialogueChoice(2, noText, noEmoji, false, false, ChoiceType.DISTRACTOR, null, noReaction),
+                new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null, hint)
+        ));
+        return new DialogueTurn(turnNo, TurnRole.values()[turnNo - 1], line, hint, choices);
+    }
+
+    private static DialogueTurn parseCompactClosing(JsonNode root, int maxLineLen) {
         String closingLine = root.path("closingLine").asString("").trim();
         if (closingLine.isEmpty()
                 || closingLine.length() > maxLineLen
                 || countSentences(closingLine) > MAX_NPC_SENTENCES) {
             log.warn("[DialogueValidator] compact closingLine 길이/문장수 위반(len={}, max={})",
                     closingLine.length(), maxLineLen);
-            return Optional.empty();
-        }
-
-        int maxChoiceWords = maxChoiceWordsForLevel(commLevel);
-        List<DialogueTurn> turns = new ArrayList<>(4);
-        for (int i = 0; i < 3; i++) {
-            JsonNode t = turnsNode.get(i);
-            int turnNo = i + 1;
-            TurnRole role = TurnRole.values()[i];
-
-            String line = t.path("line").asString("").trim();
-            if (line.isEmpty()) {
-                line = t.path("npcLine").asString("").trim();
-            }
-            String hint = t.path("hint").asString("").trim();
-            if (line.isEmpty()
-                    || line.length() > maxLineLen
-                    || countSentences(line) > MAX_NPC_SENTENCES
-                    || hint.isEmpty()) {
-                log.warn("[DialogueValidator] compact turn {} line/hint 위반(len={})", turnNo, line.length());
-                return Optional.empty();
-            }
-
-            JsonNode ok = t.path("ok");
-            JsonNode no = t.path("no");
-            String okText = ok.path("t").asString("").trim();
-            String okReaction = ok.path("r").asString("").trim();
-            String okEmoji = ok.path("e").asString("").trim();
-            String noText = no.path("t").asString("").trim();
-            String noReaction = no.path("r").asString("").trim();
-            String noEmoji = no.path("e").asString("").trim();
-
-            if (okText.isEmpty() || okReaction.isEmpty() || noText.isEmpty() || noReaction.isEmpty()
-                    || countWords(okText) > maxChoiceWords || countWords(noText) > maxChoiceWords) {
-                log.warn("[DialogueValidator] compact turn {} 선택지 필수 필드 또는 어절 수 위반(okWords={}, noWords={}, maxWords={})",
-                        turnNo, countWords(okText), countWords(noText), maxChoiceWords);
-                return Optional.empty();
-            }
-            if (okEmoji.isEmpty()) {
-                okEmoji = "😊";
-            }
-            if (noEmoji.isEmpty()) {
-                noEmoji = "💬";
-            }
-
-            List<DialogueChoice> choices = shuffleStandardChoices(List.of(
-                    new DialogueChoice(1, okText, okEmoji, true, false, ChoiceType.COOPERATIVE, null, okReaction),
-                    new DialogueChoice(2, noText, noEmoji, false, false, ChoiceType.DISTRACTOR, null, noReaction),
-                    new DialogueChoice(3, "잘 모르겠어", "🤔", false, true, ChoiceType.HELP_REQUEST, null, hint)
-            ));
-            turns.add(new DialogueTurn(turnNo, role, line, hint, choices));
+            return null;
         }
 
         List<DialogueChoice> closingChoices = List.of(
@@ -263,9 +355,7 @@ public class DialogueDraftValidator {
                         "오늘 함께 이야기해서 정말 즐거웠어! 또 놀러 와!"
                 )
         );
-        turns.add(new DialogueTurn(4, TurnRole.CLOSING, closingLine, null, closingChoices));
-
-        return Optional.of(new SessionDialogueDraft(placeCode, emotion, List.copyOf(turns), false));
+        return new DialogueTurn(4, TurnRole.CLOSING, closingLine, null, closingChoices);
     }
 
     private List<DialogueChoice> parseStandardChoices(JsonNode choicesNode, int commLevel) {
@@ -386,20 +476,30 @@ public class DialogueDraftValidator {
         return List.copyOf(choices);
     }
 
+    /** 프롬프트에 적힌 목표 길이보다 조금 여유를 둔 상한. 넘으면 다시 만든다. */
     public static int maxLineLengthForLevel(int commLevel) {
         return switch (commLevel) {
-            case 1 -> 55;
-            case 3 -> 100;
-            default -> 75;
+            case 1 -> 42;
+            case 3 -> 95;
+            default -> 60;
         };
+    }
+
+    /** 수준 3 아이에게 수준 1처럼 짧은 대사가 나가지 않게 하는 하한. */
+    public static int minLineLengthForLevel(int commLevel) {
+        return commLevel == 3 ? 30 : 1;
     }
 
     public static int maxChoiceWordsForLevel(int commLevel) {
         return switch (commLevel) {
-            case 1 -> 4;
-            case 3 -> 10;
-            default -> 7;
+            case 1 -> 3;
+            case 3 -> 9;
+            default -> 5;
         };
+    }
+
+    public static int minChoiceWordsForLevel(int commLevel) {
+        return commLevel == 3 ? 3 : 1;
     }
 
     public static int countSentences(String text) {

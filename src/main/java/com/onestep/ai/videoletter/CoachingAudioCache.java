@@ -47,6 +47,8 @@ public class CoachingAudioCache {
     }
 
     private static final Logger log = LoggerFactory.getLogger(CoachingAudioCache.class);
+    /** npcName 자리에 넣으면 NPC가 아닌 영상통화 안내 음성(TYPECAST_VOICE_DEFAULT)으로 합성한다. */
+    private static final String GUIDE_SPEAKER = null;
     private static final String EXPRESSION_OK_TEXT = "우와, 표정은 정말 멋지게 잘 지었어!";
     private static final String SPEECH_OK_TEXT = "말은 정말 다정하게 잘해 줬어!";
 
@@ -54,11 +56,8 @@ public class CoachingAudioCache {
     private final SessionDraftCache sessionDraftCache;
     private final Executor aiAsyncExecutor;
 
-    private record SynthesizedClip(FeedbackAudioClip clip, boolean fallback) {
-    }
-
     // shortcut: MVP 단일 AI 서버(~30 동시 사용자) 기준 인메모리 TTS 캐시. 다중 인스턴스 확장 시 공유 스토리지(S3/Redis) 이관 필요.
-    private final ConcurrentHashMap<String, CompletableFuture<SynthesizedClip>> globalInFlightCache =
+    private final ConcurrentHashMap<String, CompletableFuture<FeedbackAudioClip>> globalInFlightCache =
             new ConcurrentHashMap<>();
     private final Cache<Long, ScenarioAudioBundle> scenarioCache = Caffeine.newBuilder()
             .maximumSize(1000)
@@ -78,7 +77,8 @@ public class CoachingAudioCache {
     public FeedbackAudioClip getExpressionCoachingClip(ExpressionCue cue, boolean includeTts, String npcName) {
         ExpressionCue resolved = cue != null ? cue : ExpressionCue.RAISE_MOUTH_CORNERS;
         return getOrSynthesizeGlobal(
-                "EXPRESSION_COACHING", "CUE_" + resolved.name(), resolved.koreanHint(), includeTts, npcName
+                "EXPRESSION_COACHING", "CUE_" + resolved.name(), resolved.koreanHint(), includeTts,
+                speakerForCue(resolved, npcName)
         );
     }
 
@@ -110,16 +110,15 @@ public class CoachingAudioCache {
     }
 
     /**
-     * F1329: NO_FACE / NO_RESPONSE 예외 안내 문구를 NPC 보이스별 전역 캐시로 합성해 반환한다.
+     * F1329: NO_FACE / NO_RESPONSE 예외 안내 문구를 영상통화 안내 음성으로 합성해 반환한다 (NPC와 무관하게 캐시 공유).
      */
     public FeedbackAudioClip getExceptionGuideClip(
             String cacheKey,
             String kind,
             String text,
-            boolean includeTts,
-            String npcName
+            boolean includeTts
     ) {
-        return getOrSynthesizeGlobal(kind, cacheKey, text, includeTts, npcName, EmotionType.NEUTRAL);
+        return getOrSynthesizeGlobal(kind, cacheKey, text, includeTts, GUIDE_SPEAKER, EmotionType.NEUTRAL);
     }
 
     public static String speechRetryNudgeText(EmotionType emotion) {
@@ -143,16 +142,17 @@ public class CoachingAudioCache {
         List<String> keys = new ArrayList<>(8);
         List<String> kinds = new ArrayList<>(8);
         List<String> texts = new ArrayList<>(8);
-        List<CompletableFuture<SynthesizedClip>> futures = new ArrayList<>(8);
+        List<CompletableFuture<FeedbackAudioClip>> futures = new ArrayList<>(8);
         for (ExpressionCue cue : ExpressionCue.values()) {
             if (cue == ExpressionCue.NONE) {
                 continue;
             }
-            String key = globalCacheKey("CUE_" + cue.name(), npcName);
+            String speaker = speakerForCue(cue, npcName);
+            String key = globalCacheKey("CUE_" + cue.name(), speaker);
             keys.add(key);
             kinds.add("EXPRESSION_COACHING");
             texts.add(cue.koreanHint());
-            futures.add(startGlobalSynthesis("EXPRESSION_COACHING", key, cue.koreanHint(), npcName));
+            futures.add(startGlobalSynthesis("EXPRESSION_COACHING", key, cue.koreanHint(), speaker));
         }
         String exprOkKey = globalCacheKey("BRIDGE_EXPRESSION_OK", npcName);
         keys.add(exprOkKey);
@@ -359,25 +359,18 @@ public class CoachingAudioCache {
     public FeedbackAudioClip synthesizeClip(
             String kind, String text, boolean includeTts, String npcName, EmotionType emotion
     ) {
-        return synthesizeClipWithMeta(kind, text, includeTts, npcName, emotion).clip();
-    }
-
-    private SynthesizedClip synthesizeClipWithMeta(
-            String kind, String text, boolean includeTts, String npcName, EmotionType emotion
-    ) {
         if (!includeTts) {
-            return new SynthesizedClip(new FeedbackAudioClip(kind, text, null, "audio/mpeg"), false);
+            return new FeedbackAudioClip(kind, text, null, "audio/mpeg");
         }
-        Optional<TtsClient.TtsAudioResult> result = (ttsClient instanceof TypecastTtsClient typecastClient)
-                ? typecastClient.synthesizeWithMeta(text, npcName, emotion)
-                : ttsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
-                        .map(bytes -> new TtsClient.TtsAudioResult(bytes, false));
-        String base64 = result
-                .map(TtsClient.TtsAudioResult::audio)
+        String base64 = ttsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
                 .map(bytes -> Base64.getEncoder().encodeToString(bytes))
                 .orElse(null);
-        boolean fallback = result.map(TtsClient.TtsAudioResult::fallback).orElse(false);
-        return new SynthesizedClip(new FeedbackAudioClip(kind, text, base64, "audio/mpeg"), fallback);
+        return new FeedbackAudioClip(kind, text, base64, "audio/mpeg");
+    }
+
+    /** "얼굴이 보이게" 같은 화면 안내는 영상통화 안내 음성, 표정 코칭은 통화 중인 NPC 음성으로 말한다. */
+    private static String speakerForCue(ExpressionCue cue, String npcName) {
+        return cue == ExpressionCue.FACE_NOT_VISIBLE ? GUIDE_SPEAKER : npcName;
     }
 
     private String globalCacheKey(String key, String npcName) {
@@ -397,21 +390,21 @@ public class CoachingAudioCache {
             return new FeedbackAudioClip(kind, text, null, "audio/mpeg");
         }
         String key = globalCacheKey(rawKey, npcName);
-        CompletableFuture<SynthesizedClip> future = startGlobalSynthesis(kind, key, text, npcName, emotion);
+        CompletableFuture<FeedbackAudioClip> future = startGlobalSynthesis(kind, key, text, npcName, emotion);
         return awaitGlobalSynthesis(key, kind, text, future);
     }
 
-    private CompletableFuture<SynthesizedClip> startGlobalSynthesis(
+    private CompletableFuture<FeedbackAudioClip> startGlobalSynthesis(
             String kind, String cacheKey, String text, String npcName
     ) {
         return startGlobalSynthesis(kind, cacheKey, text, npcName, null);
     }
 
-    private CompletableFuture<SynthesizedClip> startGlobalSynthesis(
+    private CompletableFuture<FeedbackAudioClip> startGlobalSynthesis(
             String kind, String cacheKey, String text, String npcName, EmotionType emotion
     ) {
         return globalInFlightCache.computeIfAbsent(cacheKey, ignored ->
-                CompletableFuture.supplyAsync(() -> synthesizeClipWithMeta(kind, text, true, npcName, emotion), aiAsyncExecutor)
+                CompletableFuture.supplyAsync(() -> synthesizeClip(kind, text, true, npcName, emotion), aiAsyncExecutor)
         );
     }
 
@@ -419,14 +412,14 @@ public class CoachingAudioCache {
             String key,
             String kind,
             String text,
-            CompletableFuture<SynthesizedClip> future
+            CompletableFuture<FeedbackAudioClip> future
     ) {
         try {
-            SynthesizedClip result = future.join();
-            if (result.clip().audioBase64() == null || result.fallback()) {
+            FeedbackAudioClip clip = future.join();
+            if (clip.audioBase64() == null) {
                 globalInFlightCache.remove(key, future);
             }
-            return result.clip();
+            return clip;
         } catch (RuntimeException ex) {
             globalInFlightCache.remove(key, future);
             log.warn("[CoachingAudioCache] 전역 TTS 합성 실패 -> 캐시 해제 및 텍스트 전용 반환 (key={}, reason={})",
@@ -516,9 +509,9 @@ public class CoachingAudioCache {
             return "네 마음 잘 알겠어, 같이 이야기하자!";
         }
         return switch (emotion) {
-            case HAPPY -> "생일 축하해! 나도 정말 기뻐!";
+            case HAPPY -> "정말 잘됐다! 나도 같이 기뻐!";
             case SAD -> "많이 속상했겠다. 내가 옆에 있어 줄게.";
-            case ANGRY -> "먼저 줄 서 있었는데 정말 속상했겠다.";
+            case ANGRY -> "그런 일이 있었다니 정말 속상했겠다.";
             case SURPRISED -> "우와, 정말 깜짝 놀랐겠다! 괜찮아?";
             case NEUTRAL -> "잠깐 쉬면서 천천히 같이 하자.";
         };

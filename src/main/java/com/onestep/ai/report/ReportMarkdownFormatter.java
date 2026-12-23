@@ -48,7 +48,7 @@ public class ReportMarkdownFormatter {
                 detail.expressiveNonverbalAnalysis(),
                 detail.counselorClinicalImpression(),
                 detail.safetyObservation(),
-                detail.nextSessionPlan().recommendedEmotion().name(),
+                detail.nextSessionPlan().recommendedEmotion().koreanNoun(),
                 detail.nextSessionPlan().recommendedTargetSkill(),
                 detail.nextSessionPlan().commLevelGuidance(),
                 detail.nextSessionPlan().therapistFocusPoints()
@@ -111,12 +111,12 @@ public class ReportMarkdownFormatter {
                         m.videoSucceeded() ? "성공" : (m.videoLetterPerformed() ? "도움 필요" : "미진행"),
                         m.videoAttemptCount(),
                         eyeText,
-                        m.videoPromptLevel().name(),
+                        GrowthReportService.videoPromptKorean(m.videoPromptLevel()),
                         speechSummary
                 );
     }
 
     private static String formatTurnBadge(TurnAnalysis t) {
-        return t.turnNo() + "턴(" + t.promptLevel().name() + ")";
+        return t.turnNo() + "턴(" + GrowthReportService.promptLevelKorean(t.promptLevel()) + ")";
     }
 }
