@@ -48,7 +48,7 @@ public class AiHealthController {
     public HealthResponse health() {
         String activeTtsModel = typecastProperties.isConfigured()
                 ? "typecast:" + typecastProperties.model()
-                : properties.ttsModel();
+                : "unconfigured";
         return new HealthResponse(
                 "UP",
                 properties.baseUrl(),

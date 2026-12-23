@@ -75,7 +75,7 @@ class DialogueLatencyBenchmarkTest {
         );
         String ragContext = ragSelector.formatForPrompt(ragDocs);
 
-        SystemMessage sys = SystemMessage.from(promptBuilder.buildDraftSystemPrompt());
+        SystemMessage sys = SystemMessage.from(promptBuilder.buildDraftSystemPrompt(2));
         UserMessage usr = UserMessage.from(promptBuilder.buildDraftUserPrompt(
                 placeCode, npcName, npcPersonality, topic, profile, ragContext
         ));

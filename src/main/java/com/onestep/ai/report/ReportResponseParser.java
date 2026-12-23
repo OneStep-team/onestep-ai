@@ -118,7 +118,18 @@ public class ReportResponseParser {
             return "";
         }
         String val = node.path(field).asString("");
-        return val != null ? val.trim() : "";
+        return val != null ? toReaderWords(val.trim()) : "";
+    }
+
+    /** 보호자가 읽는 글이므로 모델이 옮겨 적은 내부 코드값을 우리말로 바꾸거나 지운다. */
+    static String toReaderWords(String text) {
+        return text
+                .replaceAll("comm_level\\s*=?\\s*([123])(?!\\d)[을를](?=\\s)", "의사소통 수준 $1단계를")
+                .replaceAll("comm_level\\s*=?\\s*([123])(?!\\d)[은는](?=\\s)", "의사소통 수준 $1단계는")
+                .replaceAll("comm_level\\s*=?\\s*([123])(?!\\d)", "의사소통 수준 $1단계")
+                .replaceAll("\\s*\\((HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL|NO_RESPONSE|NO_FACE|QUIT"
+                        + "|VERBAL_HINT|VISUAL_HIGHLIGHT|(?i:verbal hint|visual highlight))\\)", "")
+                .replaceAll("^[\"“”]+|[\"“”]+$", "");
     }
 
     private static boolean isAnyBlank(String... values) {

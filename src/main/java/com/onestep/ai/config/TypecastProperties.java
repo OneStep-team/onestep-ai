@@ -50,6 +50,10 @@ public record TypecastProperties(
         return apiKey != null && !apiKey.isBlank();
     }
 
+    /**
+     * npcName이 없으면 영상통화 안내 음성(기본 보이스), 민수/지유면 각자의 보이스를 반환한다.
+     * 해당 NPC 보이스가 비어 있거나 등록되지 않은 NPC면 기본 보이스를 쓰고, 기본 보이스도 없으면 null이다.
+     */
     public String resolveVoiceId(String npcName) {
         if (npcName != null && npcName.contains("지유") && isNonBlank(jiyuVoiceId)) {
             return jiyuVoiceId;
@@ -57,20 +61,17 @@ public record TypecastProperties(
         if (npcName != null && npcName.contains("민수") && isNonBlank(minsuVoiceId)) {
             return minsuVoiceId;
         }
-        if (isNonBlank(defaultVoiceId)) {
-            return defaultVoiceId;
-        }
-        if (isNonBlank(jiyuVoiceId)) {
-            return jiyuVoiceId;
-        }
-        if (isNonBlank(minsuVoiceId)) {
-            return minsuVoiceId;
-        }
-        return null;
+        return isNonBlank(defaultVoiceId) ? defaultVoiceId : null;
     }
 
     public boolean isConfigured() {
-        return isApiKeyConfigured() && resolveVoiceId(null) != null;
+        return isApiKeyConfigured()
+                && (isNonBlank(defaultVoiceId) || isNonBlank(minsuVoiceId) || isNonBlank(jiyuVoiceId));
+    }
+
+    /** 안내·민수·지유 보이스가 모두 지정됐는지 여부. 하나라도 비면 안내가 무음이거나 NPC가 안내 음성으로 말한다. */
+    public boolean hasAllVoices() {
+        return isNonBlank(defaultVoiceId) && isNonBlank(minsuVoiceId) && isNonBlank(jiyuVoiceId);
     }
 
     @Override

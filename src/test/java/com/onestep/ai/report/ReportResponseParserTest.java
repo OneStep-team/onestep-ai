@@ -41,6 +41,15 @@ class ReportResponseParserTest {
             """;
 
     @Test
+    void replacesInternalCodesWithReaderWords() {
+        assertThat(ReportResponseParser.toReaderWords("현재 comm_level=2를 유지하고 comm_level 3은 나중에 봅니다."))
+                .isEqualTo("현재 의사소통 수준 2단계를 유지하고 의사소통 수준 3단계는 나중에 봅니다.");
+        assertThat(ReportResponseParser.toReaderWords("“슬픔 표정(SAD)이 보였고 무응답(NO_RESPONSE)은 1회였습니다.”"))
+                .isEqualTo("슬픔 표정이 보였고 무응답은 1회였습니다.");
+        assertThat(ReportResponseParser.toReaderWords("HAPPY")).isEqualTo("HAPPY");
+    }
+
+    @Test
     void parsesMarkdownFencedReportJsonAndFallsBackInvalidEmotionEnum() {
         Optional<GrowthReportDetail> parsed = parser.parseAndValidate(VALID_JSON, EmotionType.SAD, "위로하기");
 

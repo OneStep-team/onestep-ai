@@ -12,6 +12,14 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
   - 5감정 게인 보정·`isRestingNeutralFrame`·안경 친화 `SURPRISED` 보정(`oMouthBonus`), `feedbackAudioPlayer.js` 실시간 음성 코칭, audio-only `MediaStream` 분리를 지원합니다.
 - **초당 10회 이상 측정 (`NF1304`)**: `SCR-SES-002` 전환 예고 카드에서 `preloadFaceLandmarker()`로 모델을 미리 불러와 영상편지 진입 지연을 제거합니다.
 
+## 실제 사람 얼굴로 인식률 재기
+
+```powershell
+node tools/serve.mjs
+```
+
+이 폴더에서 실행하고 `http://127.0.0.1:5190/tools/measure.html`을 열면 5감정 × 4회(2회는 말하면서)를 재고 표로 보여 줍니다. 영상은 저장·전송하지 않고 부위별 숫자만 파일로 저장할 수 있습니다. 여러 명은 `node tools/score.mjs 파일1.json 파일2.json ...`로 합산합니다. 판정 코드를 바꿀 때 같은 파일로 전후를 비교하세요(`--src <이전 코드 폴더>`).
+
 ## `comm_level` 1~3 차등 타이밍 (Java `ChildLevelTimings`와 1:1 동일)
 | `comm_level` | 대화 칭찬 전환 (`dialogueTransitionDelayMs`) | VAD 침묵 종료 (`vadSilenceEndMs`) | 무응답 판정 (`noResponseThresholdMs`) | 발화 전 표정 버퍼 (`preSpeechBufferMs`) | 최소 발화 (`minSpeechMs`) |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -43,7 +51,7 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
      npcSide: 'LEFT',
      continuous: true,
      coachingPack, // GET /api/game/sessions/{sessionId}/coaching-pack 응답 (실시간 하단 피드백 음성 재생용)
-     liveVoiceCoaching: true, // 표정/얼굴 이탈 2초 유지 시 Typecast 코칭 음성 자동 재생 (없으면 ko-KR speechSynthesis 폴백)
+     liveVoiceCoaching: true, // 표정/얼굴 이탈 2초 유지 시 Typecast 코칭 음성 자동 재생 (음성이 없으면 재생하지 않음, 브라우저 내장 음성 미사용)
      onTurnStateChange: (state) => {
        // 'CALIBRATING' | 'LISTENING' | 'SPEAKING' | 'EVALUATING' | 'FEEDBACK' | 'ENDED'
      },
@@ -70,7 +78,7 @@ FE(Vue 3) 레포의 `src/ai/`로 그대로 복사·연동하는 브라우저 전
    await ai.stopCall();
    ```
 
-## 단위 테스트 실행 (Node 22, 18/18 PASS)
+## 단위 테스트 실행 (Node 22, 22/22 PASS)
 ```bash
 node --test tests/videoLetterAi.test.js
 ```

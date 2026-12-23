@@ -29,7 +29,7 @@ class SafetyDataset30Test {
 
     private static SafetyGuardService createService() {
         GmsAiProperties mockProps = new GmsAiProperties(
-                "", null, null, null, null, null, null, null, 10, 45, true, false
+                "", null, null, null, null, null, null, 10, 45, true, false
         );
         ChatModel unusedModel = new ChatModel() {};
         return new SafetyGuardService(

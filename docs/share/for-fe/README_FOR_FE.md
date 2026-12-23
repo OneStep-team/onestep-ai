@@ -32,9 +32,9 @@ npm install @mediapipe/tasks-vision@^0.10.18
 
 | `comm_level` | 대화 칭찬 전환 | VAD 침묵 종료 | 무응답(`NO_RESPONSE`) | 발화 전 표정 버퍼 | 최소 발화 인정 |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`1`** (단어·그림) | `6,000ms` | `4,500ms` | `15,000ms` | `2,000ms` | `200ms` |
-| **`2`** (짧은 문장) | `4,500ms` | `3,500ms` | `12,000ms` | `2,000ms` | `200ms` |
-| **`3`** (대화·설명) | `3,500ms` | `3,000ms` | `10,000ms` | `2,000ms` | `200ms` |
+| **`1`** (단어·그림) | `3,500ms` | `4,500ms` | `15,000ms` | `2,000ms` | `200ms` |
+| **`2`** (짧은 문장) | `2,500ms` | `3,500ms` | `12,000ms` | `2,000ms` | `200ms` |
+| **`3`** (대화·설명) | `2,000ms` | `3,000ms` | `10,000ms` | `2,000ms` | `200ms` |
 
 ---
 
@@ -57,7 +57,7 @@ await ai.startHandsFreeSession({
   npcSide: 'LEFT',             // 화면 내 NPC 위치: LEFT | RIGHT | TOP | BOTTOM | CENTER
   continuous: true,            // 피드백 재생 중에도 카메라·MediaPipe 끊김 없이 유지
   coachingPack,                // GET /api/game/sessions/{sessionId}/coaching-pack (실시간 하단 피드백 음성 재생용)
-  liveVoiceCoaching: true,     // 2초 유지 시 Typecast 클립 우선 재생, 없으면 ko-KR speechSynthesis 폴백
+  liveVoiceCoaching: true,     // 2초 유지 시 Typecast 클립 재생 (클립이 없으면 재생 안 함)
   onFrame: (m) => { /* m.detectedEmotion, m.confidence, m.eyeContactRatio, m.exceptionType */ },
   onVolume: (v) => { /* 0~1 마이크 음량 게이지 */ },
   onAutoSpeechEnded: async ({ metrics, audioBlob, audioFilename }) => {
@@ -85,7 +85,7 @@ await ai.startHandsFreeSession({
 
 1. [ ] **3D NPC 에셋 키 & 화면 배치**: `npcs.model_key` 임시값(`npc_minsu`, `npc_jiyu`) ↔ FE 모델명 일치, `SCR-SES-003`에서 **NPC 위치 `npcSide`**(`LEFT`/`RIGHT`/`TOP`/`BOTTOM`/`CENTER`) 확정 *(눈맞춤 계산 기준)*
 2. [ ] **`mediapipe-client/` 이식 환경**: Vue 3 JS/TS 여부, `src/ai/` 복사 경로, `@mediapipe/tasks-vision@^0.10.18` 설치, 카메라 권한(`SCR-CMN-002`)·`MediaStream` 생성 주체 확인
-3. [ ] **짧은 대화(`SCR-SES-001`) UX**: 선택지 그림을 **유니코드 이모지(`😄`)** 그대로 쓸지 아이콘 매핑할지, 칭찬 지연(`6.0s/4.5s/3.5s`), 2차 오답 `highlightCorrectChoice=true` 강조, `responseLatencyMs` 측정 전송 여부 확인
+3. [ ] **짧은 대화(`SCR-SES-001`) UX**: 선택지 그림을 **유니코드 이모지(`😄`)** 그대로 쓸지 아이콘 매핑할지, 칭찬 지연(`3.5s/2.5s/2.0s`), 2차 오답 `highlightCorrectChoice=true` 강조, `responseLatencyMs` 측정 전송 여부 확인
 4. [ ] **영상편지(`SCR-SES-002`·`003`) UX**: `SCR-SES-002` 수동 대기 유지, 핸즈프리 VAD(`submitNow()` 병행 여부), 볼륨 **`<= 50%`**(`NF1307`), 1차 실패 답 비노출 / `showModelAnswer === true`일 때만 모범 답안 UI 노출 확인
 5. [ ] **직접 입력 UI 유무(`F1330`)**: 짧은 대화에 선택지 외 직접 텍스트/음성 입력이 있는지 확인
 6. [ ] **병합 후 현장 검수 2건**: ① `NF1304`(실웹캠 5감정 × 20장 정확도 `>= 70%`), ② `NF1305`(Chrome DevTools Network 원본 영상 미전송 캡처)

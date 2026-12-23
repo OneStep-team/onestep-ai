@@ -5,6 +5,7 @@ import com.onestep.ai.client.AiResilientExecutor;
 import com.onestep.ai.common.model.EmotionType;
 import com.onestep.ai.common.model.PlaceCode;
 import com.onestep.ai.common.model.ReportStatus;
+import com.onestep.ai.common.model.TurnRole;
 import com.onestep.ai.config.GmsAiProperties;
 import com.onestep.ai.rag.LightweightRagSelector;
 import com.onestep.ai.rag.RagDocumentInput;
@@ -79,7 +80,8 @@ public class GrowthReportService {
 
         String targetSkill = resolveTargetSkill(req);
         EmotionType weakestEmotion = req.childProfile().resolveWeakestEmotion();
-        EmotionType ragEmotion = weakestEmotion != null
+        // 기술 이름만으로 자료를 못 찾을 때는 이번 회기의 감정을 따른다. 약한 감정은 자료를 보충할 때만 쓴다.
+        EmotionType ragEmotion = weakestEmotion != null && ragSelector.knowsSkill(targetSkill)
                 ? weakestEmotion
                 : req.targetEmotion();
         List<RagDocumentInput> ragDocs = ragSelector.selectTopDocuments(
@@ -100,7 +102,9 @@ public class GrowthReportService {
         boolean retryRecommended;
         long elapsedMs;
 
-        if (properties.mockEnabled() || !properties.isApiKeyConfigured()) {
+        // 관찰 기록이 하나도 없으면 모델이 지어낼 수밖에 없으므로 부르지 않는다.
+        boolean nothingObserved = metrics.turnSummaries().isEmpty() && !metrics.videoLetterPerformed();
+        if (nothingObserved || properties.mockEnabled() || !properties.isApiKeyConfigured()) {
             detail = buildDeterministicDetail(req, metrics, targetSkill, ragDocs);
             isFallback = false;
             retryRecommended = false;
@@ -115,7 +119,8 @@ public class GrowthReportService {
                     Duration.ofSeconds(properties.reportTimeoutSeconds()),
                     1
             );
-            detail = execResult.data();
+            detail = withoutUnmeasuredClaims(execResult.data(), req.childProfile().nickname(), metrics,
+                    req.targetEmotion().koreanNoun());
             isFallback = execResult.fallback();
             retryRecommended = execResult.fallback();
             elapsedMs = execResult.elapsedMs();
@@ -192,7 +197,7 @@ public class GrowthReportService {
         if (m.turnSummaries().isEmpty()) {
             strength = m.videoSucceeded()
                     ? "%s 아동은 영상편지에서 목표 표정과 공감 표현을 끝까지 완성해 훌륭한 상호작용 동기를 보였습니다.".formatted(child)
-                    : "%s 아동은 오늘 연습에 참여해 친구와 마음을 나누는 경험을 이어 갔습니다.".formatted(child);
+                    : "%s 아동은 오늘 연습을 시작했지만 첫 질문에 답하기 전에 마쳤습니다. 이번 기록만으로는 강점을 말씀드리기 어려워, 다음 연습에서 이어서 살펴보겠습니다.".formatted(child);
         } else if (m.overallFirstTryAccuracy() >= 66.0) {
             strength = "%s 아동은 대화 상황을 차분히 살펴보고 스스로 단서를 찾는 힘을 잘 보여 주었습니다. %s".formatted(
                     child,
@@ -211,14 +216,11 @@ public class GrowthReportService {
 
         List<HomeMissionItem> missions = buildNonDuplicateMissions(req, m, emotionKo, targetSkill, ragDocs);
 
-        EmotionType resolvedWeakest = req.childProfile().resolveWeakestEmotion();
-        EmotionType nextEmotion = resolvedWeakest != null
-                ? resolvedWeakest
-                : nextRotationEmotion(req.targetEmotion());
+        EmotionType nextEmotion = nextEmotion(req, m);
         String nextSkill = req.childProfile().weakestTargetSkill() != null
                 ? req.childProfile().weakestTargetSkill()
                 : targetSkill;
-        String levelGuidance = "현재 의사소통 수준(comm_level=%d)을 유지하되, %s"
+        String levelGuidance = "현재 의사소통 수준 %d단계를 유지하되, %s"
                 .formatted(req.childProfile().commLevel(),
                         m.avgDialogueLatencyMs() != null && m.avgDialogueLatencyMs() >= 6000
                                 ? "선택 전 시각적 대기 시간(5~6초)을 충분히 보장하는 전략을 권장합니다."
@@ -241,17 +243,17 @@ public class GrowthReportService {
 
     private static String buildReceptiveParagraph(String child, ClinicalMetricsSummary m) {
         if (m.turnSummaries().isEmpty()) {
-            return "%s 아동의 짧은 대화 턴별 세부 응답이 전달되지 않아 수용 영역의 정량 분석은 제한됩니다.".formatted(child);
+            return "%s 아동이 짧은 대화에 답한 기록이 없어 감정 읽기와 상황 이해는 평가하지 않았습니다.".formatted(child);
         }
         StringBuilder sb = new StringBuilder();
         sb.append("짧은 대화 1~3턴에서 1차 독립 정답률은 %.1f%%였으며, 오답 시도는 총 %d회, '잘 모르겠어' 선택은 %d회 관찰되었습니다. "
                 .formatted(m.overallFirstTryAccuracy(), m.totalWrongCount(), m.totalUnknownCount()));
         for (TurnAnalysis t : m.turnSummaries()) {
-            sb.append(t.turnNo()).append("턴(").append(t.turnRole().name()).append(")은 ")
+            sb.append(t.turnNo()).append("턴은 ")
                     .append(promptLevelKorean(t.promptLevel())).append(" 수준으로 반응했습니다. ");
         }
         if (m.avgDialogueLatencyMs() != null) {
-            sb.append("평균 선택 반응 잠복기는 약 %.0fms로 나타났습니다.".formatted(m.avgDialogueLatencyMs()));
+            sb.append("답을 고르기까지 평균 약 %.1f초가 걸렸습니다.".formatted(m.avgDialogueLatencyMs() / 1000.0));
         }
         return sb.toString().trim();
     }
@@ -282,6 +284,9 @@ public class GrowthReportService {
     }
 
     private static String buildCounselorImpression(ClinicalMetricsSummary m) {
+        if (m.turnSummaries().isEmpty() && !m.videoLetterPerformed()) {
+            return "이번 회기는 답변과 영상편지 기록이 없어 소견을 내지 않습니다. 다음 회기의 수행을 보고 평가해 주세요.";
+        }
         String gapMsg = switch (m.receptiveExpressiveGap()) {
             case RECEPTIVE_HIGHER_THAN_EXPRESSIVE ->
                     "짧은 대화를 통한 수용적 상황·감정 이해는 양호하나, 카메라 앞에서 표정과 자발화를 동시에 통합 산출하는 표현 단계에서 상대적 부담이 나타납니다.";
@@ -361,6 +366,37 @@ public class GrowthReportService {
             return req.childProfile().weakestTargetSkill().trim();
         }
         return "감정 공감";
+    }
+
+    /** 이번 감정을 스스로 해내지 못했으면 같은 감정을 한 번 더, 해냈으면 약한 감정이나 다음 감정으로 간다. */
+    static EmotionType nextEmotion(ReportGenerateRequest req, ClinicalMetricsSummary m) {
+        boolean readFeeling = m.turnSummaries().stream()
+                .anyMatch(t -> t.turnRole() == TurnRole.EMOTION && t.firstTryCorrect());
+        boolean expressedAlone = m.videoSucceeded() && m.videoPromptLevel() != VideoPromptLevel.GUIDED_MODELING_3RD;
+        if (req.targetEmotion() != null && !(readFeeling && expressedAlone)) {
+            return req.targetEmotion();
+        }
+        EmotionType weakest = req.childProfile().resolveWeakestEmotion();
+        return weakest != null ? weakest : nextRotationEmotion(req.targetEmotion());
+    }
+
+    /** 측정하지 않은 영역은 모델이 쓴 문장 대신 측정하지 않았다는 문장을 쓴다. */
+    private static GrowthReportDetail withoutUnmeasuredClaims(GrowthReportDetail d, String child, ClinicalMetricsSummary m,
+                                                             String emotionKo) {
+        boolean noChat = m.turnSummaries().isEmpty();
+        boolean noVideo = !m.videoLetterPerformed();
+        if (!noChat && !noVideo) {
+            return d;
+        }
+        return new GrowthReportDetail(
+                d.sessionOverview(),
+                d.parentStrengthSummary(),
+                noChat ? buildReceptiveParagraph(child, m) : d.receptiveCognitiveAnalysis(),
+                noVideo ? buildExpressiveParagraph(child, m, emotionKo) : d.expressiveNonverbalAnalysis(),
+                d.counselorClinicalImpression(),
+                d.safetyObservation(),
+                d.homeMissions(),
+                d.nextSessionPlan());
     }
 
     private static EmotionType nextRotationEmotion(EmotionType current) {
@@ -500,7 +536,7 @@ public class GrowthReportService {
         };
     }
 
-    private static String promptLevelKorean(ClinicalMetricsSummary.PromptLevel level) {
+    static String promptLevelKorean(ClinicalMetricsSummary.PromptLevel level) {
         return switch (level) {
             case INDEPENDENT -> "독립 수행(1차 정답)";
             case VERBAL_HINT -> "언어적 힌트 후 정답";
@@ -510,7 +546,7 @@ public class GrowthReportService {
         };
     }
 
-    private static String videoPromptKorean(VideoPromptLevel level) {
+    static String videoPromptKorean(VideoPromptLevel level) {
         return switch (level) {
             case INDEPENDENT_1ST -> "1차 독립 성공";
             case VOICE_COACHED_2ND -> "음성 코칭 후 2차 자가 수정 성공";

@@ -86,7 +86,7 @@ class OneStepAiEndToEndIntegrationTest {
                 .body(AiHealthController.HealthResponse.class);
         String expectedTts = typecastProperties.isConfigured()
                 ? "typecast:" + typecastProperties.model()
-                : properties.ttsModel();
+                : "unconfigured";
         assertThat(health).isNotNull();
         assertThat(health.status()).isEqualTo("UP");
         assertThat(health.models())

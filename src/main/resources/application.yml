@@ -21,7 +21,6 @@ ai:
     eval-model: ${AI_EVAL_MODEL:gpt-4.1}
     report-model: ${AI_REPORT_MODEL:gpt-4.1}
     stt-model: ${AI_STT_MODEL:whisper-1}
-    tts-model: ${AI_TTS_MODEL:gpt-4o-mini-tts}
     timeout-seconds: ${AI_TIMEOUT_SECONDS:10}
     report-timeout-seconds: ${AI_REPORT_TIMEOUT_SECONDS:60}
     mock-enabled: ${AI_MOCK_ENABLED:false}

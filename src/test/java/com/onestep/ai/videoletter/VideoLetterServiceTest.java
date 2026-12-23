@@ -72,7 +72,7 @@ class VideoLetterServiceTest {
             TtsClient ttsClient
     ) {
         GmsAiProperties props = new GmsAiProperties(
-                apiKey, null, null, null, null, null, null, null, 5, 60, mockEnabled, false
+                apiKey, null, null, null, null, null, null, 5, 60, mockEnabled, false
         );
         JsonMapper jsonMapper = JsonMapper.builder().build();
         Executor executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -485,7 +485,7 @@ class VideoLetterServiceTest {
         try {
             GmsAiProperties props = new GmsAiProperties(
                     "dummy-key", "http://127.0.0.1:" + server.getAddress().getPort(),
-                    null, null, null, null, "whisper-1", null, 5, 60, false, false
+                    null, null, null, null, "whisper-1", 5, 60, false, false
             );
             RestClient client = RestClient.create(props.baseUrl());
             WhisperSttClient stt = new WhisperSttClient(
@@ -546,6 +546,15 @@ class VideoLetterServiceTest {
                 .contains(true);
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "새치기하면 사과해야지", null, false))
                 .contains(true);
+        // 짧은 안부·응원도 공감으로 인정하되, "나는 괜찮아"처럼 자기 얘기면 문맥 판정으로 넘긴다
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "괜찮아?", null, false)).contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "힘내", null, false)).contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SURPRISED, "괜찮아", null, false)).contains(true);
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SAD, "나는 괜찮아", null, false)).isEmpty();
+        // 공감 낱말이 들어 있어도 무시하거나 탓하는 말은 바로 통과시키지 않고 문맥 판정으로 넘긴다
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SAD, "속상하든 말든 상관없어", null, false)).isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "네가 새치기했잖아", null, false)).isEmpty();
+        assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.ANGRY, "차례를 기다려", null, false)).isEmpty();
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.SURPRISED, "깜짝 놀랐겠다 조심해", null, false))
                 .contains(true);
         assertThat(VideoLetterService.evaluateRuleBasedSpeech(EmotionType.NEUTRAL, "잠깐 쉬면서 천천히 하자", null, false))
@@ -605,7 +614,7 @@ class VideoLetterServiceTest {
         try {
             GmsAiProperties props = new GmsAiProperties(
                     "dummy-key", "http://127.0.0.1:" + server.getAddress().getPort(),
-                    null, null, null, null, "whisper-1", null, 5, 60, false, false
+                    null, null, null, null, "whisper-1", 5, 60, false, false
             );
             WhisperSttClient stt = new WhisperSttClient(
                     RestClient.create(props.baseUrl()), props, Executors.newVirtualThreadPerTaskExecutor(), JsonMapper.builder().build()

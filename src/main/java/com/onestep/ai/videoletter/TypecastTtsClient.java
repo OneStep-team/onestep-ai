@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
@@ -24,20 +23,21 @@ import org.springframework.web.client.RestClient;
 
 /**
  * Typecast(ssfm-v30) 기반 자연스러운 한국어 어린이 또래 친구 음성 합성 클라이언트.
- * NPC별(지유/민수/기본) 보이스 ID와 5감정 프리셋을 지원하며,
- * 프리셋 미지원(4xx) 시 동일 보이스 normal 프리셋 1회 재시도 후 실패/미설정 시 OpenAiTtsClient로 자동 폴백한다.
+ * 영상통화 안내(기본 보이스)와 NPC 피드백(민수/지유 보이스)을 나눠 합성하고 5감정 프리셋을 지원한다.
+ * 프리셋 미지원(400/422) 시 동일 보이스 normal 프리셋으로 1회 재시도하며,
+ * 실패/미설정 시 다른 TTS로 바꾸지 않고 빈 값을 반환해 텍스트 안내만 남긴다.
  */
 @Component
-@Primary
 public class TypecastTtsClient implements TtsClient {
 
     private static final Logger log = LoggerFactory.getLogger(TypecastTtsClient.class);
     private static final int MAX_CONCURRENT_REQUESTS = 2;
+    /** 코칭 팩(8개)처럼 한꺼번에 몰릴 때 순서를 기다리는 시간. 실제 요청 제한(timeoutSeconds)과 따로 센다. */
+    private static final int MAX_QUEUE_WAIT_SECONDS = 10;
 
     private final RestClient typecastRestClient;
     private final TypecastProperties typecastProperties;
     private final GmsAiProperties gmsProperties;
-    private final OpenAiTtsClient openAiTtsClient;
     private final Executor aiAsyncExecutor;
     private final Semaphore concurrencyLimiter = new Semaphore(MAX_CONCURRENT_REQUESTS);
 
@@ -45,13 +45,11 @@ public class TypecastTtsClient implements TtsClient {
             @Qualifier("typecastRestClient") RestClient typecastRestClient,
             TypecastProperties typecastProperties,
             GmsAiProperties gmsProperties,
-            OpenAiTtsClient openAiTtsClient,
             @Qualifier("aiAsyncExecutor") Executor aiAsyncExecutor
     ) {
         this.typecastRestClient = typecastRestClient;
         this.typecastProperties = typecastProperties;
         this.gmsProperties = gmsProperties;
-        this.openAiTtsClient = openAiTtsClient;
         this.aiAsyncExecutor = aiAsyncExecutor;
     }
 
@@ -75,59 +73,49 @@ public class TypecastTtsClient implements TtsClient {
 
     @Override
     public Optional<byte[]> synthesizeFriendlyFeedback(String text, String npcName, EmotionType emotion) {
-        return synthesizeWithMeta(text, npcName, emotion).map(TtsAudioResult::audio);
-    }
-
-    public Optional<TtsAudioResult> synthesizeWithMeta(String text, String npcName, EmotionType emotion) {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
         if (gmsProperties.mockEnabled()) {
-            return Optional.of(new TtsAudioResult("MOCK_MP3_FEEDBACK".getBytes(StandardCharsets.UTF_8), false));
+            return Optional.of("MOCK_MP3_FEEDBACK".getBytes(StandardCharsets.UTF_8));
         }
-        if (!typecastProperties.isConfigured()) {
-            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
-                    .map(bytes -> new TtsAudioResult(bytes, false));
-        }
-
-        String voiceId = typecastProperties.resolveVoiceId(npcName);
+        String voiceId = typecastProperties.isConfigured() ? typecastProperties.resolveVoiceId(npcName) : null;
         if (voiceId == null) {
-            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
-                    .map(bytes -> new TtsAudioResult(bytes, false));
+            log.warn("[TypecastTts] API 키 또는 보이스 ID 미설정 -> 텍스트만 반환 (speaker={})",
+                    npcName != null ? npcName : "안내");
+            return Optional.empty();
         }
 
-        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(typecastProperties.timeoutSeconds());
         Future<byte[]> future = AiResilientExecutor.submit(
                 aiAsyncExecutor,
-                () -> requestAudioWithLimit(voiceId, text, emotion, deadlineNanos)
+                () -> requestAudioWithLimit(voiceId, text, emotion)
         );
         try {
-            byte[] audio = future.get(typecastProperties.timeoutSeconds(), TimeUnit.SECONDS);
+            byte[] audio = future.get(
+                    MAX_QUEUE_WAIT_SECONDS + typecastProperties.timeoutSeconds(), TimeUnit.SECONDS
+            );
             if (audio == null || audio.length == 0) {
-                log.warn("[TypecastTts] 빈 오디오 응답 -> OpenAI TTS 폴백 (voiceId={}, model={}, emotion={})",
+                log.warn("[TypecastTts] 빈 오디오 응답 -> 텍스트만 반환 (voiceId={}, model={}, emotion={})",
                         voiceId, typecastProperties.model(), emotion);
-                return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
-                        .map(bytes -> new TtsAudioResult(bytes, true));
+                return Optional.empty();
             }
-            return Optional.of(new TtsAudioResult(audio, false));
+            return Optional.of(audio);
         } catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
             return Optional.empty();
         } catch (Exception ex) {
             future.cancel(true);
-            log.warn("[TypecastTts] TTS 호출 실패 -> OpenAI TTS 폴백 (voiceId={}, model={}, emotion={}, reason={})",
+            log.warn("[TypecastTts] TTS 호출 실패 -> 텍스트만 반환 (voiceId={}, model={}, emotion={}, reason={})",
                     voiceId, typecastProperties.model(), emotion, ex.getMessage());
-            return openAiTtsClient.synthesizeFriendlyFeedback(text, npcName, emotion)
-                    .map(bytes -> new TtsAudioResult(bytes, true));
+            return Optional.empty();
         }
     }
 
-    private byte[] requestAudioWithLimit(String voiceId, String text, EmotionType emotion, long deadlineNanos) {
-        long waitMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+    private byte[] requestAudioWithLimit(String voiceId, String text, EmotionType emotion) {
         boolean acquired;
         try {
-            acquired = concurrencyLimiter.tryAcquire(waitMs, TimeUnit.MILLISECONDS);
+            acquired = concurrencyLimiter.tryAcquire(MAX_QUEUE_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Typecast concurrency slot wait interrupted", ex);

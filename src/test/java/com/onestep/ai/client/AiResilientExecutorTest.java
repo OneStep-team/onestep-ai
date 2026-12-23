@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class AiResilientExecutorTest {
 
     private final AiResilientExecutor executor = new AiResilientExecutor(
-            new GmsAiProperties("", null, null, null, null, null, null, null, 10, 45, true, false),
+            new GmsAiProperties("", null, null, null, null, null, null, 10, 45, true, false),
             Executors.newVirtualThreadPerTaskExecutor()
     );
 
