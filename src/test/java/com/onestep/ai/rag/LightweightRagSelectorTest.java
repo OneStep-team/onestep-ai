@@ -52,6 +52,12 @@ class LightweightRagSelectorTest {
     }
 
     @Test
+    void greetingPracticeDoesNotBringRefusalDocuments() {
+        assertThat(selector.selectTopDocuments(null, PlaceCode.PLAYGROUND, "차분하게 인사하기", EmotionType.NEUTRAL, 3))
+                .isNotEmpty().extracting(RagDocumentInput::targetSkill).containsOnly("인사하기");
+    }
+
+    @Test
     void dialoguePromptLeavesOutHomeActivities() {
         List<RagDocumentInput> selected = selector.selectTopDocuments(null, PlaceCode.BAKERY, "위로하기", EmotionType.SAD, 3);
         assertThat(selector.formatForDialogue(selected)).contains("[대화 지도 원칙]").doesNotContain("가정 연계");
